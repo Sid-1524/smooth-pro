@@ -2,13 +2,13 @@
 
 This is Sid-1524's integration of [Smooth Pro](https://github.com/MMETehrani/smooth-pro) and the newer [Smooth Desktop](https://github.com/laroping/smooth-desktop), based on the original [Smooth](https://github.com/fursonek/smooth). Thank you to their authors, contributors and the [WinRust](https://github.com/laroping/winrust) contributors whose components are included. See `LICENSE`, `licenses/winrust/` and the component license files for license terms. This project is distributed under GPL-3.0-only.
 
-Updates for this fork are published at [Sid-1524/smooth-pro releases](https://github.com/Sid-1524/smooth-pro/releases). The updater checks the release version and verifies the GitHub-provided SHA-256 digest before installing an update. To publish an update, increment the workspace version and push a matching `vX.Y.Z` tag; GitHub Actions builds and publishes `smooth-desktop.exe`.
+Updates for this fork are published at [Sid-1524/smooth-pro releases](https://github.com/Sid-1524/smooth-pro/releases). The updater checks the release version and verifies the GitHub-provided SHA-256 digest before installing an update. The repository includes a release workflow for matching `vX.Y.Z` tags; GitHub Actions must be enabled for the fork before relying on automated publishing.
 
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Pro floating glass bar over three wallpapers"></p>
 
 <h1 align="center">Smooth Pro</h1>
 
-> This working branch integrates Smooth Pro `523f9ce` with Smooth Desktop `e3cefb2` (1.0.5). It keeps the Smooth Pro profile in `%LOCALAPPDATA%\Smooth`. Automatic updates are disabled because neither upstream publishes this combined build.
+> This fork integrates Smooth Pro `523f9ce` with Smooth Desktop `e3cefb2` (1.0.5). It keeps the Smooth profile in `%LOCALAPPDATA%\Smooth` and checks this fork for updates.
 
 <p align="center">
   <b>The fast-moving, feature-packed community fork of <a href="https://github.com/fursonek/smooth">Smooth</a> for Windows 11.</b><br>
@@ -16,13 +16,13 @@ Updates for this fork are published at [Sid-1524/smooth-pro releases](https://gi
 </p>
 
 <p align="center">
-  <a href="https://github.com/MMETehrani/smooth-pro/releases/latest">
-    <img src="https://img.shields.io/github/v/release/MMETehrani/smooth-pro?style=for-the-badge&color=4f8ef7&label=Download%20Smooth%20Pro" alt="Download latest Smooth Pro release">
+  <a href="https://github.com/Sid-1524/smooth-pro/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Sid-1524/smooth-pro?style=for-the-badge&color=4f8ef7&label=Download%20Smooth%20Pro" alt="Download latest Smooth Pro release">
   </a>
   <a href="https://github.com/fursonek/smooth">
     <img src="https://img.shields.io/badge/Tracks%20Upstream-Smooth%20v0.6.0-2ea043?style=for-the-badge" alt="Tracks Upstream Smooth v0.6.0">
   </a>
-  <a href="https://github.com/MMETehrani/smooth-pro/pulls">
+  <a href="https://github.com/Sid-1524/smooth-pro/pulls">
     <img src="https://img.shields.io/badge/PRs-Welcome%20%26%20Fast%20Merge-a371f7?style=for-the-badge" alt="PRs Welcome and Fast Merge">
   </a>
 </p>
@@ -35,6 +35,8 @@ Updates for this fork are published at [Sid-1524/smooth-pro releases](https://gi
 ---
 
 ## Why Smooth Pro?
+
+This fork adds configurable three- and four-finger touchpad swipes for switching Smooth desktops, opening the desktop overview, and switching windows. See [Touchpad gestures](#touchpad-gestures) for the defaults and setup.
 
 We love [fursonek/smooth](https://github.com/fursonek/smooth) — its single native Rust binary, GPU-driven Windows Composition animations, near-zero idle CPU, and crash-safe taskbar guard process are unmatched.
 
@@ -214,12 +216,12 @@ Smooth Pro includes all 16 upstream languages (`English`, `Čeština`, `Deutsch`
 Upstream Smooth moves cautiously by design, which leaves dozens of great community ideas waiting in the queue. **Smooth Pro's mission is to be the active, community-powered edition** that moves quickly while keeping Smooth's rock-solid Rust core and parallel compatibility with upstream releases.
 
 If you have a feature, UI polish, language, or bugfix you want to see shipped:
-1. Fork [`MMETehrani/smooth-pro`](https://github.com/MMETehrani/smooth-pro) and branch off `main`.
+1. Fork [`Sid-1524/smooth-pro`](https://github.com/Sid-1524/smooth-pro) and branch off `main`.
 2. Respect Smooth's core principles:
    - Keep pure, testable logic in `smooth-core` with unit tests.
    - Zero idle CPU when nothing is happening, and avoid unnecessary crate dependencies.
    - Don't weaken the taskbar restore / guard process safety net.
-   - Always test safely with `smooth.exe --try`.
+   - Always test safely with `smooth-desktop.exe --try`.
 3. Run `cargo fmt --all`, `cargo test --workspace`, and `cargo clippy --workspace --all-targets`.
 4. Open a PR (screenshots or `smooth --render` previews are always appreciated!) — we aim to review, polish, and merge quickly so everyone can enjoy it in the next `-pro` release.
 
@@ -228,28 +230,49 @@ If you have a feature, UI polish, language, or bugfix you want to see shipped:
 ## Download &amp; Installation
 
 ### Option 1: Grab the prebuilt binary (Recommended)
-Download `smooth.exe` from the [**Latest Smooth Pro Release**](https://github.com/MMETehrani/smooth-pro/releases/latest) (single standalone ~5 MB x64 executable for Windows 11):
+Download `smooth-desktop.exe` from the [**latest release of this fork**](https://github.com/Sid-1524/smooth-pro/releases/latest) for Windows 11:
 
 ```powershell
-smooth.exe --try        # Try safely beside the Windows taskbar (no keys taken)
-smooth.exe              # Run Smooth Pro (replaces the taskbar with crash-safe guard)
-smooth.exe --install    # Install to your programs with a Start shortcut
+smooth-desktop.exe --try        # Try safely beside the Windows taskbar (no keys taken)
+smooth-desktop.exe              # Run Smooth Pro
+smooth-desktop.exe --install    # Install to your programs with a Start shortcut
 ```
 
 ### Option 2: Build from source
 Requires [Rust](https://rustup.rs) and Visual Studio C++ build tools:
 
 ```powershell
-git clone https://github.com/MMETehrani/smooth-pro.git
+git clone https://github.com/Sid-1524/smooth-pro.git
 cd smooth-pro
 cargo build --release -p smooth-shell
 ```
 
-The single binary will be at `target\release\smooth.exe`.
+The single binary will be at `target\release\smooth-desktop.exe`.
 
 - `--quit` exits cleanly; `--restore` immediately restores the Windows taskbar if ever needed; `--uninstall` removes it completely.
 - All settings, folders, clipboard items, and data live in `%LOCALAPPDATA%\Smooth` (`config.toml` can be edited by hand) and are compatible with upstream Smooth.
-- **Versioning:** Smooth Pro releases follow `v<upstream>-pro.<N>` (e.g. `v0.6.0-pro.1`), so you always know which upstream Smooth version it includes.
+- **Versioning:** this fork publishes its own `vX.Y.Z` releases.
+
+---
+
+## Touchpad gestures
+
+In standalone shell mode, Smooth can handle three- and four-finger swipes on a precision touchpad. The defaults are:
+
+| Gesture | Action |
+|---|---|
+| Three fingers left or right | Switch between Smooth desktops |
+| Three fingers up | Open the desktop overview |
+| Three fingers down | Show the desktop |
+| Four fingers left or right | Switch windows; lift your fingers to select |
+| Four fingers up | Open the window switcher |
+| Four fingers down | Show the desktop |
+
+The desktop overview displays Smooth's two workspaces and the windows on the current workspace. These are Smooth-managed workspaces, with a current limit of two; they are not Windows virtual desktops.
+
+To change the actions, open **Smooth Settings → Shortcuts** and turn on **Touchpad swipe gestures**. The horizontal swipe, swipe up, and swipe down actions can be configured separately for three and four fingers. In **Windows Settings → Bluetooth & devices → Touchpad**, set the Windows three- and four-finger **Swipes** actions to **Nothing** to prevent Windows and Smooth from responding to the same gesture. The tap settings are separate; choose **Middle mouse button** for three-finger taps if desired.
+
+Gesture recognition depends on touchpad and Windows support, and Smooth's swipe handling is intended for standalone shell mode. Test the gestures on your own device.
 
 ---
 
