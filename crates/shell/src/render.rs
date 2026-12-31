@@ -217,6 +217,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "switcher" => What::Switcher,
+        "desktop-overview" => { st.desktop_overview = Some(1); What::Switcher },
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";

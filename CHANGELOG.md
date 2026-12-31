@@ -1,5 +1,10 @@
 # Changes
 
+## 1.0.7
+
+- Drag windows in the desktop overview onto another Smooth workspace.
+- Show in-memory desktop snapshots in workspace previews, with wallpaper until a workspace has been captured.
+
 ## 1.0.6
 
 - Configure three- and four-finger swipe actions in Shortcuts, including desktop switching and a two-desktop overview.

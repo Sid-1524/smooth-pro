@@ -308,7 +308,7 @@ impl App {
             Act::SelectDesktop(desktop) => {
                 if desktop != self.workspaces.current() && (1..=2).contains(&desktop) {
                     self.switch_workspace(desktop > self.workspaces.current());
-                    self.desktop_overview();
+                    self.desktop_overview_open(false);
                 }
             }
             Act::CloseWindow(h) => {

@@ -268,7 +268,7 @@ In standalone shell mode, Smooth can handle three- and four-finger swipes on a p
 | Four fingers up | Open the window switcher |
 | Four fingers down | Show the desktop |
 
-The desktop overview displays Smooth's two workspaces and the windows on the current workspace. These are Smooth-managed workspaces, with a current limit of two; they are not Windows virtual desktops.
+The desktop overview displays Smooth's two workspaces and the windows on the current workspace. Drag a window card onto another desktop preview to move it there. Desktop previews use small in-memory snapshots taken when a workspace is visited; an uncaptured workspace shows the wallpaper until a snapshot is available. These are Smooth-managed workspaces, with a current limit of two; they are not Windows virtual desktops.
 
 To change the actions, open **Smooth Settings → Shortcuts** and turn on **Touchpad swipe gestures**. The horizontal swipe, swipe up, and swipe down actions can be configured separately for three and four fingers. In **Windows Settings → Bluetooth & devices → Touchpad**, set the Windows three- and four-finger **Swipes** actions to **Nothing** to prevent Windows and Smooth from responding to the same gesture. The tap settings are separate; choose **Middle mouse button** for three-finger taps if desired.
 

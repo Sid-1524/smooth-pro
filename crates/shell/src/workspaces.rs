@@ -4,6 +4,39 @@ use smooth_platform::{util, wins};
 use std::{collections::HashSet, path::{Path, PathBuf}, time::{Duration, Instant}};
 use windows::Win32::{Foundation::{CloseHandle, FILETIME}, System::Threading::{GetCurrentThreadId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION}, UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible, ShowWindow, ShowWindowAsync, SHOW_WINDOW_CMD, SW_HIDE, SW_SHOWMINNOACTIVE, SW_SHOWNA}};
 
+/// A small, in-memory snapshot; no desktop pixels are written to disk.
+pub fn preview(monitor: &util::Monitor) -> Option<std::rc::Rc<smooth_compose::Bitmap>> {
+    use std::{mem::size_of, ptr::null_mut};
+    use windows_sys::Win32::Graphics::Gdi::*;
+    if monitor.w <= 0 || monitor.h <= 0 { return None; }
+    let w = 320i32;
+    let h = ((w as i64 * monitor.h as i64 / monitor.w as i64) as i32).clamp(1, 320);
+    unsafe {
+        let screen = GetDC(null_mut());
+        if screen.is_null() { return None; }
+        let mem = CreateCompatibleDC(screen);
+        if mem.is_null() { ReleaseDC(null_mut(), screen); return None; }
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+        let mut bits = null_mut();
+        let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            if !bmp.is_null() { DeleteObject(bmp); }
+            DeleteDC(mem); ReleaseDC(null_mut(), screen); return None;
+        }
+        let old = SelectObject(mem, bmp);
+        let ok = !old.is_null() && StretchBlt(mem, 0, 0, w, h, screen, monitor.x, monitor.y, monitor.w, monitor.h, SRCCOPY | CAPTUREBLT) != 0;
+        let pixels = if ok {
+            let mut pixels = std::slice::from_raw_parts(bits.cast::<u8>(), w as usize * h as usize * 4).to_vec();
+            for px in pixels.chunks_exact_mut(4) { px[3] = 255; }
+            Some(smooth_compose::Bitmap::new(w as u32, h as u32, pixels))
+        } else { None };
+        if !old.is_null() { SelectObject(mem, old); }
+        DeleteObject(bmp); DeleteDC(mem); ReleaseDC(null_mut(), screen);
+        pixels
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Window { handle: isize, pid: u32, created: u64, minimized: bool, desktop: usize }
 
@@ -137,6 +170,35 @@ impl Workspaces {
         if focus != 0 && self.hidden.iter().all(|w| w.handle != focus) && wins::exists(focus) { wins::activate(focus); }
         Ok(true)
     }
+    /// Move a visible window to the other workspace, recording recovery before hiding it.
+    pub fn move_window(&mut self, target: usize, win: &wins::Win) -> std::io::Result<bool> {
+        self.move_window_excluding(target, win, std::process::id())
+    }
+    fn move_window_excluding(&mut self, target: usize, win: &wins::Win, self_pid: u32) -> std::io::Result<bool> {
+        if self.blocked { return Err(std::io::Error::other("A previous workspace switch could not finish; restart Smooth to restore its windows")); }
+        if !(1..=2).contains(&target) || target == self.current + 1 { return Ok(false); }
+        let pid = wins::pid(util::hwnd(win.hwnd));
+        if pid == 0 || pid == self_pid { return Ok(false); }
+        let Some(created) = process_start(pid) else { return Ok(false) };
+        let entry = Window { handle: win.hwnd, pid, created, minimized: win.minimized, desktop: target - 1 };
+        if !visible(entry) { return Ok(false); }
+        self.hidden.retain(|&w| valid(w) && !visible(w));
+        if self.hidden.iter().any(|w| w.handle == entry.handle && w.pid == entry.pid) { return Ok(false); }
+        let mut pending = self.hidden.clone();
+        pending.push(entry);
+        save(&self.path, &pending)?;
+        let queued = set_visibility(entry, SW_HIDE);
+        let until = Instant::now() + Duration::from_millis(200);
+        while queued && Instant::now() < until && visible(entry) { std::thread::sleep(Duration::from_millis(10)); }
+        if !queued || visible(entry) {
+            if valid(entry) { let _ = set_visibility(entry, if entry.minimized { SW_SHOWMINNOACTIVE } else { SW_SHOWNA }); }
+            self.blocked = true;
+            return Err(std::io::Error::other("The window did not respond; restart Smooth to restore the workspace"));
+        }
+        self.hidden.push(entry);
+        if self.focused[self.current] == entry.handle { self.focused[self.current] = 0; }
+        Ok(true)
+    }
     pub fn restore_all(&mut self) { recover_at(&self.path); self.hidden.clear(); }
     pub fn current(&self) -> usize { self.current + 1 }
 }
@@ -151,6 +213,47 @@ mod tests {
         assert!(decode("42 55 1234 0 3\n").is_none());
         assert!(decode("42 55 1234 2 0\n").is_none());
         assert!(decode("42 55 1234 0 1 unexpected\n").is_none());
+    }
+    #[test]
+    fn moving_a_window_journals_it_and_restores_it_on_the_target_desktop() {
+        use windows::{core::w, Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE}};
+        unsafe {
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!("Smooth move test"), WS_POPUP | WS_VISIBLE, -30000, -30000, 100, 100, None, None, None, None).unwrap();
+            let pid = std::process::id();
+            let path = std::env::temp_dir().join(format!("smooth-move-window-test-{pid}.txt"));
+            let _ = std::fs::remove_file(&path);
+            let win = wins::Win { hwnd: h.0 as isize, title: "test".into(), aumid: String::new(), exe: String::new(), pid, minimized: false, monitor: 0 };
+            let mut spaces = Workspaces { path: path.clone(), ..Default::default() };
+            assert!(!spaces.move_window_excluding(1, &win, 0).unwrap());
+            assert!(spaces.move_window_excluding(2, &win, 0).unwrap());
+            assert!(!IsWindowVisible(h).as_bool());
+            let journal = decode(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(journal.len(), 1);
+            assert_eq!(journal[0].desktop, 1);
+            recover_at(&path);
+            assert!(IsWindowVisible(h).as_bool(), "recovery restores a moved window after a crash");
+            assert!(spaces.move_window_excluding(2, &win, 0).unwrap());
+            assert!(spaces.switch_excluding(true, &[], 0).unwrap());
+            assert!(IsWindowVisible(h).as_bool());
+            assert!(!path.exists());
+            let _ = DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn moving_a_window_never_hides_it_if_the_journal_cannot_be_written() {
+        use windows::{core::w, Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE}};
+        unsafe {
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!("Smooth move failure test"), WS_POPUP | WS_VISIBLE, -30000, -30000, 100, 100, None, None, None, None).unwrap();
+            let pid = std::process::id();
+            let file = std::env::temp_dir().join(format!("smooth-move-not-directory-{pid}.txt"));
+            std::fs::write(&file, b"not a directory").unwrap();
+            let win = wins::Win { hwnd: h.0 as isize, title: "test".into(), aumid: String::new(), exe: String::new(), pid, minimized: false, monitor: 0 };
+            let mut spaces = Workspaces { path: file.join("journal"), ..Default::default() };
+            assert!(spaces.move_window_excluding(2, &win, 0).is_err());
+            assert!(IsWindowVisible(h).as_bool());
+            std::fs::remove_file(file).unwrap();
+            let _ = DestroyWindow(h);
+        }
     }
     #[test]
     fn switching_and_crash_recovery_restore_only_recorded_windows() {

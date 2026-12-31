@@ -44,6 +44,8 @@ pub enum Grab {
     /// An app or folder being dragged live inside Start or FolderPop, plus last X for tilt physics.
     StartApp(String, f32),
     Island(Island),
+    /// An overview window dragged onto a workspace preview.
+    OverviewWindow(isize),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -181,6 +183,15 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
+                    (Slot::Sheet, None) if far > WINDOW_DRAG && self.st.desktop_overview.is_some() => {
+                        let place = *place;
+                        let Some(Act::Window(window)) = self.screens[n].spot(Slot::Sheet, place).map(|(s, _)| s.act.clone()) else { return };
+                        self.feel(n, Slot::Sheet, place, None);
+                        self.grab = Grab::OverviewWindow(window);
+                        self.st.desktop_drop = None;
+                        if let Some(sheet) = self.screens[n].surface(Slot::Sheet) { self.st.desktop_drag = Some((window, x - sheet.rect.x, y - sheet.rect.y)); }
+                        self.dirty |= topic::VIEW;
+                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -213,6 +224,14 @@ impl App {
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
+            }
+            Grab::OverviewWindow(window) => {
+                let window = *window;
+                let target = self.screens[n].hit(&self.st, x, y).and_then(|(slot, place)| self.screens[n].spot(slot, place?).and_then(|(s, _)| match &s.act { Act::SelectDesktop(d) => Some(*d), _ => None }));
+                self.grab = Grab::OverviewWindow(window);
+                self.st.desktop_drop = target;
+                if let Some(sheet) = self.screens[n].surface(Slot::Sheet) { self.st.desktop_drag = Some((window, x - sheet.rect.x, y - sheet.rect.y)); }
+                self.dirty |= topic::VIEW;
             }
             Grab::Window => {}
         }
@@ -619,6 +638,15 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::OverviewWindow(window) => {
+                let target = self.screens[n].hit(&self.st, x, y).and_then(|(slot, place)| self.screens[n].spot(slot, place?).and_then(|(s, _)| match &s.act { Act::SelectDesktop(d) => Some(*d), _ => None }));
+                self.st.desktop_drop = None;
+                self.st.desktop_drag = None;
+                if button == Button::Left {
+                    if let Some(target) = target { self.move_overview_window(window, target); }
+                }
+                self.dirty |= topic::VIEW;
+            }
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -648,6 +676,11 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::OverviewWindow(..) => {
+                self.st.desktop_drop = None;
+                self.st.desktop_drag = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -1634,6 +1667,7 @@ impl App {
     }
 
     pub(crate) fn switch_workspace(&mut self, right: bool) {
+        if self.shown.panel.is_none() { self.capture_workspace_preview(); }
         self.close(false);
         self.windows();
         let list = self.st.wins.clone();
@@ -1644,7 +1678,33 @@ impl App {
         }
     }
 
-    pub(crate) fn desktop_overview(&mut self) {
+    fn capture_workspace_preview(&mut self) {
+        let monitor = self.screens.iter().find(|s| s.m.id == self.here()).or_else(|| self.screens.first()).map(|s| s.m.clone());
+        if let Some(image) = monitor.as_ref().and_then(crate::workspaces::preview) {
+            self.st.desktop_previews[self.workspaces.current() - 1] = Some(image);
+        }
+    }
+
+    pub(crate) fn move_overview_window(&mut self, handle: isize, target: usize) {
+        let Some(window) = self.st.wins.iter().find(|w| w.hwnd == handle).cloned() else { return };
+        match self.workspaces.move_window(target, &window) {
+            Ok(true) => {
+                self.st.desktop_previews = [None, None];
+                self.switch_all.retain(|h| *h != handle);
+                self.st.switch.retain(|h| *h != handle);
+                self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                self.windows();
+                self.dirty |= topic::VIEW;
+            }
+            Ok(false) => {},
+            Err(e) => self.say("Desktop switching", &e.to_string()),
+        }
+    }
+
+    pub(crate) fn desktop_overview(&mut self) { self.desktop_overview_open(true); }
+
+    pub(crate) fn desktop_overview_open(&mut self, capture: bool) {
+        if capture && self.shown.panel.is_none() { self.capture_workspace_preview(); }
         self.clear_switch();
         self.windows();
         self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
@@ -1831,6 +1891,8 @@ impl App {
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.st.desktop_overview = None;
+        self.st.desktop_drop = None;
+        self.st.desktop_drag = None;
         self.switch_all.clear();
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
