@@ -47,30 +47,6 @@ This fork combines a snapshot of Smooth Pro with Smooth Desktop 1.0.5 and includ
 - **Drop-In Compatible:** Uses the same `%LOCALAPPDATA%\Smooth` config directory and keeps `smooth --try` (runs safely beside the Windows taskbar) and the crash-safe guard process intact.
 - **Contributions:** Changes can be proposed through this fork’s pull requests.
 
-The first two columns reproduce Smooth Pro’s historical comparison for those releases. The third describes this fork; inherited features have not all been individually verified here.
-
-| Capability | Upstream Smooth (`v0.6.0`) | Smooth Pro (`v0.6.0-pro.1`) | **This fork (`v1.0.8`)** |
-|---|:---:|:---:|---|
-| Native Rust binary, GPU Composition, guard process, 16 languages | ✅ | ✅ | Not individually verified |
-| **Complete Persian (`فارسی`) localization** | — | ✅ | Not individually verified |
-| **Dedicated Notifications island** (`Win+N`, inline images, live toast expansion, auto-hide Windows toast banners) | — | ✅ | Not individually verified |
-| **Floating Phone Link companion panel** beside Start (staggered spring reveal) | — | ✅ | Not individually verified |
-| **Start folders** (buttonless drag-to-group, inline rename, morphing popups) &amp; **App Library (`Tab`)** | — | ✅ | Not individually verified |
-| **Google Calendar &amp; Google Tasks** (OAuth 2.0 PKCE + DPAPI, colors, Meet links, Timeline view, reminders) | — | ✅ | Not individually verified |
-| **Jalali (Persian) &amp; Dual calendar** + **Smart Live Calendar Pill** with countdown | — | ✅ | Not individually verified |
-| **True Apple cosine-bell Dock magnification** + **Desktop expand** + **Recent unpinned apps** | — | ✅ | Not individually verified |
-| **Reactive Recycle Bin** (drag-and-drop to trash + live Explorer gulp animation) &amp; **Downloads** button | — | ✅ | Not individually verified |
-| **Bluetooth headphone battery ring** right on the Status island | — | ✅ | Not individually verified |
-| **Brightness Pill** (matches Volume Pill) + **Keyboard language badge** (`Win+Space` / `Alt+Shift`) | — | ✅ | Not individually verified |
-| **Clipboard (`Win+V`) custom categories &amp; notes** (searchable, backward-compatible) | — | ✅ | Not individually verified |
-| **Network widget with persistent Today &amp; Last 24h traffic** | — | ✅ | Not individually verified |
-| **Antigravity CLI** quota limits (alongside Claude, Codex, T3 Code) + **Hibernate** in Power menu | — | ✅ | Not individually verified |
-| Configurable three- and four-finger touchpad swipes | Not assessed | Not assessed | Implemented; physical device testing pending |
-| Three-finger desktop overview with previews and drag-to-move | Not assessed | Not assessed | Implemented for two Smooth-managed workspaces |
-| Dismiss overview by swipe down, Escape, close button or click outside | Not assessed | Not assessed | Implemented; physical device testing pending |
-| Notification banners in main pill, opening notifications pill | Not assessed | Not assessed | Implemented; live delivery not yet verified |
-| Updates from this fork’s GitHub releases | Not assessed | Not assessed | Implemented; automatic release workflow not yet verified |
-
 ---
 
 ## Visual Feature Showcase
