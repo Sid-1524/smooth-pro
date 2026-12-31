@@ -6,7 +6,7 @@ use smooth_core::rect;
 
 const PAD: f32 = 16.0;
 const HEAD: f32 = 32.0;
-const DESKTOPS: f32 = 132.0;
+const DESKTOPS: f32 = 166.0;
 
 /// Columns and tile size for `n` windows on this screen.
 fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
@@ -62,7 +62,11 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     if let Some(current) = st.desktop_overview {
-        let row = a.cut_top(DESKTOPS - 10.0);
+        let mut header = a.cut_top(28.0);
+        ui.icon_button(header.cut_right(28.0), g::CLOSE, tr("Close"), Act::Close);
+        ui.text("Desktops", header, 14.0, 600, c.text);
+        a.cut_top(6.0);
+        let row = a.cut_top(DESKTOPS - 44.0);
         a.cut_top(10.0);
         let width = ((row.w - 12.0) / 2.0).min(190.0);
         let x = row.cx() - width - 6.0;
@@ -183,17 +187,19 @@ mod tests {
         let gfx = smooth_compose::Gfx::new().unwrap();
         let mut targets = Vec::new();
         let mut windows = Vec::new();
+        let mut close = false;
         gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
             p.inner(rect(0.0, 0.0, w, h), |p| {
                 let mut ui = Ui::new(p, &st, ctx);
                 draw(&mut ui);
                 for spot in &ui.out.spots {
-                    match spot.act { Act::SelectDesktop(d) => targets.push(d), Act::Window(h) => windows.push(h), _ => {} }
+                    match spot.act { Act::SelectDesktop(d) => targets.push(d), Act::Window(h) => windows.push(h), Act::Close => close = true, _ => {} }
                 }
             })
         }).unwrap();
         assert_eq!(targets, [1, 2]);
         assert_eq!(windows, [17]);
+        assert!(close, "the desktop overview has a close button");
         assert!(h < ctx.h);
     }
 

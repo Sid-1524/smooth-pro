@@ -1,5 +1,10 @@
 # Changes
 
+## 1.0.8
+
+- Dismiss the desktop overview with a three-finger downward swipe, Escape, the close button, or a click outside.
+- Show incoming notification banners in the main pill and open the notifications pill when a banner is clicked.
+
 ## 1.0.7
 
 - Drag windows in the desktop overview onto another Smooth workspace.

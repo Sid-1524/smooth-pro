@@ -81,8 +81,7 @@ pub fn app_extras_width(st: &State) -> f32 {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill {
         pill_height(st)
-    } else if i == Island::Notifications && st.toast_in_notifs() {
-        62.0
+
     } else if i == Island::Apps && st.on_desktop() {
         54.0
     } else {
@@ -165,6 +164,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
+                        To::Notifications => Act::ToastNotifications,
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Settings(Page::About)),
                         To::Home => Act::Open(What::Home),
@@ -182,22 +182,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
-        Island::Notifications => {
-            if st.toast_in_notifs() {
-                let t = st.toast.as_ref()?;
-                Some((
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Settings(Page::About)),
-                        To::Home => Act::Open(What::Home),
-                    },
-                ))
-            } else {
-                w("Notifications")
-            }
-        }
+        Island::Notifications => w("Notifications"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
@@ -430,11 +415,6 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     f.gap(10.0);
     match i {
         Island::Notifications => {
-            if st.toast_in_notifs() {
-                f.x = 0.0;
-                draw_toast_banner(f, st);
-                return;
-            }
             if st.notes.is_empty() {
                 // Sleek compact circular bell bubble when quiet; morphs wider when notifications arrive.
                 f.x = (f.h - 20.0) / 2.0;
@@ -1126,6 +1106,21 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn incoming_notification_uses_main_pill_and_opens_notifications() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(st.cfg.bar.order.contains(&Island::Notifications));
+        let note = smooth_platform::notify::Note { id: 5, app: "Test".into(), aumid: "test".into(), title: "Hello".into(), body: "Message".into(), at: 0, face: None, link: None, picture: None, actions: vec![] };
+        st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(30), to: To::Notifications });
+        assert!(matches!(st.pill(), Pill::Toast));
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::ToastNotifications))));
+        assert!(matches!(whole(&st, Island::Notifications), Some((_, Act::Toggle(What::Widget(Island::Notifications))))));
+        st.toast.as_mut().unwrap().to = To::Sender;
+        assert!(matches!(whole(&st, Island::Pill), Some((_, Act::NoteOpen(5)))));
     }
 
     #[test]

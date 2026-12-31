@@ -304,6 +304,11 @@ impl App {
                 wins::activate(h);
             }
             Act::CloseWindow(h) if self.panel() == Some(&What::Switcher) => self.close_switch_window(h),
+            Act::ToastNotifications => {
+                self.st.toast = None;
+                self.dirty |= topic::NOTES;
+                self.open(What::Widget(Island::Notifications), Some(at.monitor), None);
+            }
             Act::ShowDesktop => self.show_desktop(),
             Act::SelectDesktop(desktop) => {
                 if desktop != self.workspaces.current() && (1..=2).contains(&desktop) {

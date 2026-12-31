@@ -263,6 +263,7 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    ToastNotifications,
     NoteSelect(Option<u32>),
     /// Show a thread of T3 Code.
     Agent(String),
@@ -378,6 +379,8 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
+    /// Open the notifications panel.
+    Notifications,
     /// A thread of T3 Code.
     Thread(String),
     Update,
@@ -893,10 +896,6 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
-    /// Whether an active toast should expand the dedicated Notifications island instead of the Pill.
-    pub fn toast_in_notifs(&self) -> bool {
-        self.cfg.bar.order.contains(&Island::Notifications) && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
-    }
     /// Whether the bar of a screen leaves out what is on the others.
     fn own_only(&self, monitor: isize) -> bool {
         let b = &self.cfg.bar;
@@ -921,7 +920,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.bar.order.contains(&Island::Notifications));
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         let vol = self.volume_until.filter(|t| *t > now);
         let br = self.brightness_until.filter(|t| *t > now);

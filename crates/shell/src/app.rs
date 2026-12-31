@@ -963,7 +963,8 @@ impl App {
                 // What is in the middle of the screen is a window of its own, and stays next to the others.
                 // Screenshot/snipping overlays take focus transiently so the user can capture Start and menus.
                 let shooting = wins::screenshot_in_progress();
-                if !on && !self.soft && here(&self.shown.panel) && !self.panel().is_some_and(|p| in_the_middle(p) && *p != What::Find) && !shooting {
+                let stays = self.panel().is_some_and(|p| in_the_middle(p) && *p != What::Find && !(*p == What::Switcher && self.st.desktop_overview.is_some()));
+                if !on && !self.soft && here(&self.shown.panel) && !stays && !shooting {
                     self.close(false);
                 } else if !on && !shooting {
                     if here(&self.shown.menu) {
@@ -2397,7 +2398,8 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            let to = if n.id == 0 { To::Sender } else { To::Notifications };
+            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to });
             self.dirty |= topic::NOTES;
         }
     }

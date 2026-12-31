@@ -150,9 +150,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
-        What::Island(I::Notifications) => {
-            (if st.toast_in_notifs() { st.toast.as_ref().map_or_else(|| "nt".into(), |t| format!("nt{}{}", t.note.id, t.note.title)) } else { "nc".into() }, String::new())
-        }
+        What::Island(I::Notifications) => ("notifications".into(), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}:{}:{}", st.tab, st.google_list.as_deref().unwrap_or(""), st.todo_show_done)),
         What::Clips => ("clips".into(), format!("{:?}:{}", st.sort, st.clip_cat.as_deref().unwrap_or(""))),

@@ -65,6 +65,9 @@ const TAKE_DRAG: f32 = 6.0;
 const WINDOW_DRAG: f32 = 14.0;
 /// How long something is held over an app before its window comes, in milliseconds.
 const HOLD: u64 = 500;
+fn dismiss_overview(open: bool, fingers: u8, direction: smooth_platform::touchpad::Direction) -> bool {
+    open && fingers == 3 && direction == smooth_platform::touchpad::Direction::Down
+}
 /// How long the pointer rests on a preview or on the desktop button before the windows step aside.
 const PEEK: u64 = 400;
 /// How far one notch of the wheel scrolls.
@@ -1633,6 +1636,10 @@ impl App {
         }
         let Gesture::Swipe(swipe) = gesture else { return };
         SIDE.with(|s| s.set(0));
+        if dismiss_overview(self.st.desktop_overview.is_some(), swipe.fingers, swipe.direction) {
+            self.close(true);
+            return;
+        }
         let horizontal = match swipe.fingers {
             3 => self.st.cfg.general.three_finger_horizontal,
             4 => self.st.cfg.general.four_finger_horizontal,
@@ -1657,7 +1664,7 @@ impl App {
                     _ => return,
                 };
                 match action {
-                    SwipeVertical::Overview => self.desktop_overview(),
+                    SwipeVertical::Overview => if self.st.desktop_overview.is_some() { self.close(true); } else { self.desktop_overview(); },
                     SwipeVertical::Windows => if self.panel() != Some(&What::Switcher) { self.key(keys::Key::SwitchOpen(false)); },
                     SwipeVertical::ShowDesktop => self.show_desktop(),
                     SwipeVertical::Nothing => {}
@@ -1713,6 +1720,15 @@ impl App {
         self.st.drafts.remove(&Field::Filter);
         self.open(What::Switcher, Some(self.here()), None);
         self.st.desktop_overview = Some(self.workspaces.current());
+        if !self.run.hands_off {
+            if let Some(input) = self.screen(self.here()).map(|s| s.input) {
+                let front = wins::foreground();
+                if front != input {
+                    if !self.screens.iter().any(|s| s.input == front) { self.before = front; }
+                    win::focus(input);
+                }
+            }
+        }
         self.dirty |= topic::VIEW;
     }
 
@@ -2207,6 +2223,15 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_finger_down_dismisses_only_an_open_desktop_overview() {
+        use smooth_platform::touchpad::Direction;
+        assert!(dismiss_overview(true, 3, Direction::Down));
+        assert!(!dismiss_overview(false, 3, Direction::Down));
+        assert!(!dismiss_overview(true, 4, Direction::Down));
+        assert!(!dismiss_overview(true, 3, Direction::Up));
+    }
 
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
