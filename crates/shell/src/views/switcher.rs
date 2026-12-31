@@ -47,16 +47,30 @@ fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
+    let desktops = if st.desktop_overview.is_some() { 82.0 } else { 0.0 };
     if n == 0 {
-        return (380.0, 130.0 + filter);
+        return (380.0, 130.0 + filter + desktops);
     }
     let (cols, w, h) = grid(n, ctx);
-    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter)
+    ((cols as f32 * w + 2.0 * PAD).max(260.0), n.div_ceil(cols) as f32 * h + 2.0 * PAD + filter + desktops)
 }
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
+    if let Some(current) = st.desktop_overview {
+        let row = a.cut_top(72.0);
+        a.cut_top(10.0);
+        let width = ((row.w - 10.0) / 2.0).min(190.0);
+        let x = row.cx() - width - 5.0;
+        for desktop in 1..=2 {
+            let r = rect(x + (desktop - 1) as f32 * (width + 10.0), row.y, width, row.h);
+            ui.p.fill(r, 12.0, if desktop == current { c.track } else { c.line });
+            let label = format!("Desktop {desktop}");
+            ui.spot(r, &label, 12.0, Act::SelectDesktop(desktop)).role = Role::Radio(desktop == current);
+            ui.center(&label, r, 13.0, if desktop == current { 600 } else { 400 }, c.text);
+        }
+    }
     if !st.draft(Field::Filter).is_empty() {
         let mut f = a.cut_top(34.0);
         a.cut_top(6.0);
@@ -92,7 +106,6 @@ pub fn draw(ui: &mut Ui) {
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
-        ui.p.fill(shot, 11.0, c.card);
         if win.minimized {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
@@ -129,6 +142,12 @@ mod tests {
         })
         .unwrap();
         assert_eq!(shown, [1, 2]);
+    }
+
+    #[test]
+    fn every_window_can_be_closed() {
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        assert!((1..=20).all(|n| grid(n, ctx).1 - 8.0 >= 120.0));
     }
 
     #[test]

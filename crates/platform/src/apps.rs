@@ -268,6 +268,16 @@ fn drawn(it: &IShellItem, px: i32) -> Option<Pixels> {
         p
     }
 }
+/// A certain icon out of a program, by its number there.
+pub fn resource_icon(exe: &str, number: i32, px: i32) -> Option<Pixels> {
+    unsafe {
+        let mut h = HICON::default();
+        SHDefExtractIconW(&HSTRING::from(exe), -number, 0, Some(&mut h), None, px as u32).ok().ok()?;
+        let p = image::from_hicon(h);
+        let _ = DestroyIcon(h);
+        p.map(image::trim)
+    }
+}
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
 pub fn preview(path: &str, px: i32) -> Option<Pixels> {
     unsafe {
@@ -312,17 +322,21 @@ fn invoke(path: &str, part: &str) -> Result<()> {
         }
     }
 }
-/// Open a picture where it can be drawn on: in the Snipping Tool, or in whatever edits pictures here.
+/// Open a picture where it can be drawn on: in Paint, or in whatever edits pictures here.
 pub fn draw_on(path: &str) -> bool {
-    unsafe {
-        let snip = || -> Result<u32> {
-            let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
-            let one: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item(path)?)?;
-            m.ActivateForFile(w!("Microsoft.ScreenSketch_8wekyb3d8bbwe!App"), &one, w!("open"))
-        };
-        // `ActivateForFile` comes second: with some versions it reports success and nothing opens.
-        open_with_handler(path, "screensketch") || snip().is_ok() || crate::util::edit(path)
+    if !crate::util::run("mspaint.exe", &format!("\"{path}\""), false) {
+        return crate::util::edit(path);
     }
+    // Paint takes a moment, and by then Windows may keep its window behind the others.
+    let name = path.rsplit('\\').next().unwrap_or(path);
+    for _ in 0..150 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Some(h) = crate::wins::titled(name) {
+            crate::wins::activate(h);
+            break;
+        }
+    }
+    true
 }
 /// What a program that sends notifications calls itself; empty if nobody knows.
 pub fn sender_name(id: &str) -> String {

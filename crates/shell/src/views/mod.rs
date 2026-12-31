@@ -1,19 +1,21 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod find;
 pub mod home;
 pub mod menu;
 pub mod quick;
 pub mod settings;
 pub mod start;
 pub mod switcher;
-pub mod update;
 pub mod welcome;
 pub mod widgets;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
+use smooth_compose::glass::Cast;
 use smooth_compose::painter::Shared;
+use smooth_core::Rect;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -40,7 +42,7 @@ pub mod topic {
     pub const PRIVACY: u32 = 1 << 20;
     pub const PILL: u32 = 1 << 21;
     pub const VIEW: u32 = 1 << 22;
-    pub const UPDATE: u32 = 1 << 23;
+    pub const POSITION: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const KEYBOARD: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
@@ -53,10 +55,10 @@ pub fn title(st: &State, w: &What) -> String {
         What::Home => tr("Home").into(),
         What::Start => tr("Start").into(),
         What::Phone => tr("Phone Link").into(),
+        What::Find => tr("Quick search").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
-        What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -89,13 +91,13 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Phone => VIEW | ICONS,
+        What::Find => SEARCH | ICONS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
-        What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
@@ -103,7 +105,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW | ICONS | APPS | EDIT,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS,
     }
 }
 
@@ -156,7 +158,6 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Clips => ("clips".into(), format!("{:?}:{}", st.sort, st.clip_cat.as_deref().unwrap_or(""))),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.start_tab)),
-        What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
     };
@@ -170,10 +171,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Home => home::size(st, sh, ctx),
         What::Start => start::size(st, sh, ctx),
         What::Phone => (start::PHONE_W, start::size(st, sh, ctx).1.max(490.0)),
+        What::Find => find::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
-        What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, sh, ctx, w),
@@ -194,9 +195,21 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
     t.starts_with('#').then(|| smooth_core::color::Color::parse(t)).flatten()
 }
 
-/// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+/// The shadow that goes with those corners, and how much larger than usual it is.
+pub fn shadow(w: &What, ctx: Ctx) -> (Cast, f32) {
     match w {
+        What::Find => (Cast::Find, find::zoom(ctx)),
+        What::Island(_) => (Cast::Bar, 1.0),
+        What::Menu(_) | What::Carried(_) => (Cast::Menu, 1.0),
+        What::Tip(_) => (Cast::Tip, 1.0),
+        _ => (Cast::Panel, 1.0),
+    }
+}
+/// Corner radius of the glass.
+pub fn radius(w: &What, r: Rect) -> f32 {
+    let h = r.h;
+    match w {
+        What::Find => find::radius(r.w),
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(Menu::FolderPop(_) | Menu::CategoryPop(_)) => 26.0,
         What::Menu(_) => 18.0,
@@ -213,10 +226,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Home => home::draw(ui),
         What::Start => start::draw(ui),
         What::Phone => start::draw_phone(ui),
+        What::Find => find::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
-        What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
@@ -235,6 +248,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+pub fn body_in_view(ui: &mut Ui, w: &What, top: f32, bottom: f32) {
+    if let What::Settings(page) = w {
+        settings::body_in_view(ui, *page, Some((top, bottom)));
+    } else {
+        body(ui, w);
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
@@ -242,7 +263,6 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
-        What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         What::Menu(m) => menu::body(ui, m),
         _ => {}

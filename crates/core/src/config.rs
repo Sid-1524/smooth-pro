@@ -118,11 +118,11 @@ pub enum Island {
     Pill,
     Apps,
     Notifications,
+    Ai,
     Memory,
     Cpu,
     Disk,
     Network,
-    Ai,
     Github,
     ScreenTime,
     Wallpaper,
@@ -137,11 +137,11 @@ impl Island {
         Island::Pill,
         Island::Apps,
         Island::Notifications,
+        Island::Ai,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
         Island::Network,
-        Island::Ai,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -169,6 +169,15 @@ pub struct Config {
     pub ai: Ai,
 }
 
+choice!(
+    /// Action for a horizontal touchpad swipe.
+    SwipeHorizontal { Desktops, Windows, Nothing }
+);
+choice!(
+    /// Action for a vertical touchpad swipe.
+    SwipeVertical { Overview, Windows, ShowDesktop, Nothing }
+);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
@@ -179,15 +188,34 @@ pub struct General {
     pub replace_taskbar: bool,
     pub win_key: bool,
     pub alt_tab: bool,
+    /// Recognize touchpad swipes when Smooth is the standalone shell.
+    pub touchpad_swipes: bool,
+    pub three_finger_horizontal: SwipeHorizontal,
+    pub three_finger_up: SwipeVertical,
+    pub three_finger_down: SwipeVertical,
+    pub four_finger_horizontal: SwipeHorizontal,
+    pub four_finger_up: SwipeVertical,
+    pub four_finger_down: SwipeVertical,
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Folders and Win+E open the file manager in here.
+    #[serde(alias = "own_apps")]
+    pub own_files: bool,
+    /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
+    pub smooth_snip: Option<bool>,
+    pub own_tasks: bool,
+    /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
+    pub own_desktop: bool,
+    /// Alt+Space opens the quick search.
+    pub find_key: bool,
+    pub settings_key: u8,
     pub clock: Clock,
     pub calendar: Calendar,
     pub week_starts_monday: bool,
-    pub welcomed: bool,
-    /// Ask GitHub for new versions.
+    /// New versions are fetched and put in place without a question.
     pub updates: bool,
+    pub welcomed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -202,6 +230,7 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub genie: bool,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -229,6 +258,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    pub work_area_gap: u8,
+    pub edge_gap: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -250,11 +281,14 @@ pub struct Bar {
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
+    pub start_on_left: bool,
+    pub desktop_start_folders: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub start_folders: Vec<StartFolder>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    pub all_tray_icons: bool,
 }
 
 impl Bar {
@@ -272,6 +306,10 @@ impl Bar {
             }
         }
     }
+}
+
+impl Bar {
+    pub const GAP_MAX: u8 = 32;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -389,13 +427,26 @@ impl Default for General {
             replace_taskbar: true,
             win_key: true,
             alt_tab: true,
+            touchpad_swipes: true,
+            three_finger_horizontal: SwipeHorizontal::Desktops,
+            three_finger_up: SwipeVertical::Overview,
+            three_finger_down: SwipeVertical::ShowDesktop,
+            four_finger_horizontal: SwipeHorizontal::Windows,
+            four_finger_up: SwipeVertical::Windows,
+            four_finger_down: SwipeVertical::ShowDesktop,
             media_keys: true,
             clips_key: true,
+            own_files: true,
+            smooth_snip: None,
+            own_tasks: true,
+            own_desktop: true,
+            find_key: true,
+            settings_key: 0,
             clock: Clock::Auto,
             calendar: Calendar::Jalali,
             week_starts_monday: true,
-            welcomed: false,
             updates: true,
+            welcomed: false,
         }
     }
 }
@@ -409,6 +460,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            genie: false,
             marquee: true,
             album_colour: true,
         }
@@ -426,6 +478,8 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            work_area_gap: 8,
+            edge_gap: 8,
             icon_size: 26.0,
             magnify: true,
             magnify_level: MagnifyLevel::Normal,
@@ -442,9 +496,12 @@ impl Default for Bar {
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
+            start_on_left: false,
+            desktop_start_folders: BTreeMap::new(),
             start_pins: None,
             start_folders: vec![],
             tray_pins: vec![],
+            all_tray_icons: false,
         }
     }
 }
@@ -578,6 +635,8 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.magnify_strength = if self.bar.magnify_strength.is_finite() { self.bar.magnify_strength.clamp(0.0, 1.0) } else { 0.45 };
+        self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
+        self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -602,6 +661,17 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn touchpad_actions_default_and_persist() {
+        use super::*;
+        let defaults = Config::parse("");
+        assert_eq!(defaults.general.three_finger_horizontal, SwipeHorizontal::Desktops);
+        assert_eq!(defaults.general.three_finger_up, SwipeVertical::Overview);
+        let changed = Config::parse("[general]\nthree_finger_horizontal = \"windows\"\nthree_finger_up = \"nothing\"");
+        assert_eq!(changed.general.three_finger_horizontal, SwipeHorizontal::Windows);
+        assert_eq!(changed.general.three_finger_up, SwipeVertical::Nothing);
+        assert_eq!(changed.general.four_finger_down, SwipeVertical::ShowDesktop);
+    }
     use super::*;
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
@@ -645,6 +715,15 @@ mod tests {
     }
 
     #[test]
+    fn bar_gaps_are_independent_and_old_settings_keep_the_edge_default() {
+        let old = Config::parse("[bar]\nwork_area_gap = 19");
+        assert_eq!((old.bar.edge_gap, old.bar.work_area_gap), (8, 19));
+        let changed = Config::parse("[bar]\nedge_gap = 24\nwork_area_gap = 0");
+        assert_eq!((changed.bar.edge_gap, changed.bar.work_area_gap), (24, 0));
+        assert_eq!(Config::parse("[bar]\nedge_gap = 240").bar.edge_gap, Bar::GAP_MAX);
+    }
+
+    #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
         assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
@@ -678,11 +757,7 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
-    }
-    #[test]
-    fn limits_count_down_unless_told_otherwise() {
-        let ai = |s: &str| Config::parse(s).ai;
-        assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
+        assert_eq!(Config::parse("[bar]\norder = [\"apps\", \"ai\", \"cpu\", \"status\", \"pill\"]").bar.order, [Island::Apps, Island::Ai, Island::Cpu, Island::Status, Island::Pill, Island::ShowDesktop]);
     }
     #[test]
     fn a_broken_file_is_kept() {

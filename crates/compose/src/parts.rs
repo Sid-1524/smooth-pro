@@ -43,6 +43,8 @@ pub struct Frame {
     shape: CompositionSpriteShape,
     line: f32,
     at: Cell<Option<Rect>>,
+    /// The corner it was last given.
+    round: Cell<f32>,
 }
 
 impl Frame {
@@ -58,7 +60,7 @@ impl Frame {
             shape.SetStrokeThickness(line)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
+        let f = Frame { visual, geo, shape, line, at: Cell::new(None), round: Cell::new(0.0) };
         f.color(gfx, col)?;
         Ok(f)
     }
@@ -83,6 +85,7 @@ impl Frame {
         let a = r.inset(i, i);
         let q = (radius - i).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         self.geo.SetCornerRadius(v2(q, q))?;
+        self.round.set(q);
         match on.filter(|_| was.is_some()) {
             Some(k) => self.shape_to(a, k)?,
             None => {
@@ -106,7 +109,13 @@ impl Frame {
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {
         let i = self.line / 2.0 + by;
         match (self.at.get(), on) {
-            (Some(r), Some(s)) => self.shape_to(r.inset(i, i), s),
+            (Some(r), Some(s)) => {
+                // Ends stay half circles: a corner larger than half the smaller height shows points.
+                let a = r.inset(i, i);
+                let q = self.round.get().min(a.w / 2.0).min(a.h / 2.0).max(0.0);
+                self.geo.SetCornerRadius(v2(q, q))?;
+                self.shape_to(a, s)
+            }
             _ => Ok(()),
         }
     }

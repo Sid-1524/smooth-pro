@@ -251,18 +251,28 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
 /// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
 pub struct Strip {
     hwnd: isize,
+    /// Without Explorer nobody keeps count of strips: the monitor whose work area we have changed ourselves.
+    own: std::cell::Cell<Option<RECT>>,
 }
 impl Strip {
     pub fn new(hwnd: isize, message: u32) -> Strip {
+        if crate::shell::active() {
+            return Strip { hwnd, own: Default::default() };
+        }
         ask(move || {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uCallbackMessage = message;
             unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
         });
-        Strip { hwnd }
+        Strip { hwnd, own: Default::default() }
     }
     pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
         let rc = strip_rect(m, top, height);
+        if crate::shell::active() {
+            let all = strip_rect(m, true, m.h);
+            self.own.set(Some(all));
+            return ask(move || crate::shell::work_area(without(all, rc, top)));
+        }
         let edge = if top { ABE_TOP } else { ABE_BOTTOM };
         let hwnd = self.hwnd;
         ask(move || {
@@ -274,8 +284,18 @@ impl Strip {
         });
     }
 }
+/// What a strip leaves of its monitor.
+fn without(all: RECT, strip: RECT, top: bool) -> RECT {
+    if top { RECT { top: strip.bottom, ..all } } else { RECT { bottom: strip.top, ..all } }
+}
 impl Drop for Strip {
     fn drop(&mut self) {
+        if crate::shell::active() {
+            if let Some(all) = self.own.get() {
+                ask(move || crate::shell::work_area(all));
+            }
+            return;
+        }
         let h = self.hwnd;
         ask(move || {
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
@@ -320,6 +340,10 @@ mod tests {
         let top = strip_rect(&m, true, 60);
         assert_eq!((top.left, top.top, top.right, top.bottom), (-1920, 120, 0, 180));
 
+        for (top, left) in [(true, (180, 1320)), (false, (120, 1260))] {
+            let w = without(strip_rect(&m, true, m.h), strip_rect(&m, top, 60), top);
+            assert_eq!((w.left, w.top, w.right, w.bottom), (-1920, left.0, 0, left.1));
+        }
         // Full monitor work area leaves the strip uncovered.
         assert!(strip_uncovered((-1920, 120, 0, 1320), &m, false, 60));
         assert!(strip_uncovered((-1920, 120, 0, 1320), &m, true, 60));

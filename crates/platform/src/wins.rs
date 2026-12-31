@@ -49,6 +49,10 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
+/// The name of the kind of window it is.
+pub fn class_of(id: isize) -> String {
+    class(hwnd(id))
+}
 fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
@@ -60,6 +64,19 @@ fn cloaked(h: HWND) -> bool {
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4);
     }
     v != 0
+}
+/// Open, but on another virtual desktop: Windows hides those the same way as windows that were closed for show.
+pub fn elsewhere(h: isize) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+    let w = hwnd(h);
+    unsafe {
+        if h == 0 || !IsWindow(Some(w)).as_bool() || !IsWindowVisible(w).as_bool() || !cloaked(w) {
+            return false;
+        }
+        let Ok(m) = CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) else { return false };
+        m.GetWindowDesktopId(w).is_ok_and(|id| id != Default::default()) && m.IsWindowOnCurrentVirtualDesktop(w).is_ok_and(|here| !here.as_bool())
+    }
 }
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
@@ -74,6 +91,11 @@ fn click_through(ex: WINDOW_EX_STYLE) -> bool {
 /// Overlays that never take focus or clicks do not count as full-screen apps.
 fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
+}
+
+/// A Settings frame can survive after its app process exits, with only the empty title bar left.
+fn empty_settings_frame(class: &str, title: &str, has_content: bool) -> bool {
+    class == "ApplicationFrameWindow" && title.eq_ignore_ascii_case("Settings") && !has_content
 }
 
 /// Would the taskbar show it?
@@ -94,7 +116,15 @@ fn on_taskbar(h: HWND) -> bool {
         if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
             return false;
         }
-        !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+        let kind = class(h);
+        if kind == "ApplicationFrameWindow" {
+            let name = title(id(h));
+            if name.eq_ignore_ascii_case("Settings") {
+                let has_content = FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None).is_ok();
+                if empty_settings_frame(&kind, &name, has_content) { return false; }
+            }
+        }
+        !matches!(kind.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
     }
 }
 
@@ -160,6 +190,18 @@ impl Lister {
     }
 }
 
+/// A visible window whose title begins with `start`.
+pub fn titled(start: &str) -> Option<isize> {
+    let mut last = None;
+    while let Ok(h) = unsafe { FindWindowExW(None, last, None, None) } {
+        let id = h.0 as isize;
+        if unsafe { IsWindowVisible(h) }.as_bool() && title(id).starts_with(start) {
+            return Some(id);
+        }
+        last = Some(h);
+    }
+    None
+}
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
 pub fn icon(h: isize) -> Option<Pixels> {
     let w = hwnd(h);
@@ -369,6 +411,100 @@ pub fn resize(h: isize, up: bool) {
         }
     }
 }
+/// The half (or quarter) of the screen a window fills: left or right, and all of its height, the upper or the lower part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    right: bool,
+    part: Option<bool>, // true: the lower
+}
+fn place_rect(w: RECT, p: Place) -> RECT {
+    let (x, y) = ((w.left + w.right) / 2, (w.top + w.bottom) / 2);
+    let (left, right) = if p.right { (x, w.right) } else { (w.left, x) };
+    let (top, bottom) = match p.part {
+        None => (w.top, w.bottom),
+        Some(false) => (w.top, y),
+        Some(true) => (y, w.bottom),
+    };
+    RECT { left, top, right, bottom }
+}
+fn place_of(w: RECT, r: RECT) -> Option<Place> {
+    let near = |a: RECT| [(a.left, r.left), (a.top, r.top), (a.right, r.right), (a.bottom, r.bottom)].iter().all(|(a, b)| (a - b).abs() <= 8);
+    [false, true].into_iter().flat_map(|right| [None, Some(false), Some(true)].map(|part| Place { right, part })).find(|p| near(place_rect(w, *p)))
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Move {
+    To(Place),
+    Back,
+    /// As without halves: larger, smaller, away.
+    Size(bool),
+}
+/// `dir`: -1 left, 1 right, 0 with `up` or down.
+fn step(now: Option<Place>, dir: i32, up: bool) -> Move {
+    match (now, dir) {
+        (Some(p), 0) => match (p.part, up) {
+            (None, _) => Move::To(Place { part: Some(!up), ..p }),
+            (Some(true), true) | (Some(false), false) => Move::To(Place { part: None, ..p }),
+            (Some(_), _) => Move::Size(up),
+        },
+        (Some(p), d) if p.right == (d < 0) && p.part.is_none() => Move::Back,
+        (Some(p), d) => Move::To(Place { right: d > 0, ..p }),
+        (None, 0) => Move::Size(up),
+        (None, d) => Move::To(Place { right: d > 0, part: None }),
+    }
+}
+/// Win and an arrow, when there is no Explorer to do it: halves and quarters of the screen, and back again.
+pub fn snap(h: isize, dir: i32, up: bool) {
+    // Where windows were before they were put into a half.
+    static BEFORE: std::sync::Mutex<Vec<(isize, RECT)>> = std::sync::Mutex::new(vec![]);
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindow(Some(w)).as_bool() || GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 || matches!(class(w).as_str(), "Progman" | "WorkerW") {
+            return;
+        }
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let (mut r, mut seen) = (RECT::default(), RECT::default());
+        if !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() || GetWindowRect(w, &mut r).is_err() {
+            return;
+        }
+        // Around what is seen of a window there is a border nobody sees.
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            seen = r;
+        }
+        let zoomed = IsZoomed(w).as_bool();
+        let now = if zoomed { None } else { place_of(m.rcWork, seen) };
+        let mut before = BEFORE.lock().unwrap();
+        before.retain(|b| IsWindow(Some(hwnd(b.0))).as_bool());
+        let put = |r: RECT| {
+            let _ = SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        };
+        match step(now, dir, up) {
+            Move::Size(up) => {
+                drop(before);
+                resize(h, up)
+            }
+            Move::Back => {
+                if let Some(i) = before.iter().position(|b| b.0 == h) {
+                    put(before.remove(i).1);
+                }
+            }
+            Move::To(p) => {
+                if zoomed {
+                    let _ = ShowWindow(w, SW_RESTORE);
+                    let _ = GetWindowRect(w, &mut r);
+                    if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+                        seen = r;
+                    }
+                }
+                if now.is_none() {
+                    before.retain(|b| b.0 != h);
+                    before.push((h, r));
+                }
+                let to = place_rect(m.rcWork, p);
+                put(RECT { left: to.left - (seen.left - r.left), top: to.top - (seen.top - r.top), right: to.right + (r.right - seen.right), bottom: to.bottom + (r.bottom - seen.bottom) });
+            }
+        }
+    }
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
@@ -425,8 +561,70 @@ fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT,
     r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
 }
 
+/// Is this window part of a screenshot or snipping overlay (which should not dismiss Start/Settings)?
+pub fn is_screenshot_tool(h: isize) -> bool {
+    if h == 0 {
+        return false;
+    }
+    let w = hwnd(h);
+    let cls = class(w).to_lowercase();
+    if cls.contains("screenclipping") || cls.contains("snipper") || cls.contains("screensketch") {
+        return true;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+    if pid != 0 {
+        let path = crate::util::process_path(pid).unwrap_or_default().to_lowercase();
+        let name = path.rsplit('\\').next().unwrap_or(&path);
+        if matches!(
+            name,
+            "screenclippinghost.exe"
+                | "snippingtool.exe"
+                | "capturepicker.exe"
+                | "sharex.exe"
+                | "greenshot.exe"
+                | "lightshot.exe"
+                | "flameshot.exe"
+                | "pixpin.exe"
+                | "snipaste.exe"
+        ) {
+            return true;
+        }
+    }
+    if cls == "applicationframewindow" {
+        let t = title(h).to_lowercase();
+        if t.contains("snipping") || t.contains("wycinanie") || t.contains("wycinek") {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a screenshot hotkey (PrintScreen or Win+Shift+S) was just triggered or a snipping overlay is foreground.
+pub fn screenshot_in_progress() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN, VK_SHIFT, VK_SNAPSHOT};
+    if crate::keys::since_snip_ms().is_some_and(|ms| ms < 3000) {
+        return true;
+    }
+    if is_screenshot_tool(foreground()) {
+        return true;
+    }
+    unsafe {
+        if GetAsyncKeyState(VK_SNAPSHOT.0 as i32) < 0 {
+            return true;
+        }
+        let win = GetAsyncKeyState(VK_LWIN.0 as i32) < 0 || GetAsyncKeyState(VK_RWIN.0 as i32) < 0;
+        let shift = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0;
+        let s = GetAsyncKeyState(b'S' as i32) < 0;
+        win && shift && s
+    }
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    if is_screenshot_tool(h) {
+        return None;
+    }
     unsafe {
         let w = hwnd(h);
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
@@ -735,6 +933,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_settings_frame_is_not_an_open_settings_app() {
+        assert!(empty_settings_frame("ApplicationFrameWindow", "Settings", false));
+        assert!(!empty_settings_frame("ApplicationFrameWindow", "Settings", true));
+        assert!(!empty_settings_frame("ApplicationFrameWindow", "Calculator", false));
+        assert!(!empty_settings_frame("SomeOtherWindow", "Settings", false));
+    }
+
+    #[test]
     fn a_window_shows_the_icon_it_was_given() {
         unsafe {
             let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("icon"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
@@ -745,6 +951,22 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn arrows_put_windows_into_halves_and_back() {
+        let w = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+        let (left, right) = (Place { right: false, part: None }, Place { right: true, part: None });
+        assert_eq!(step(None, -1, false), Move::To(left));
+        assert_eq!(step(Some(left), 1, false), Move::Back);
+        assert_eq!(step(Some(left), -1, false), Move::To(left));
+        assert_eq!(step(Some(right), 0, true), Move::To(Place { right: true, part: Some(false) }));
+        assert_eq!(step(Some(Place { right: true, part: Some(false) }), 0, false), Move::To(right));
+        assert_eq!(step(Some(Place { right: true, part: Some(false) }), 0, true), Move::Size(true));
+        assert_eq!(step(None, 0, false), Move::Size(false));
+        for p in [left, right, Place { right: true, part: Some(true) }] {
+            assert_eq!(place_of(w, place_rect(w, p)), Some(p));
+        }
+        assert_eq!((place_of(w, w), place_of(w, RECT { left: 100, ..w })), (None, None));
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

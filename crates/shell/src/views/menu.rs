@@ -66,6 +66,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::DesktopStartFolder(name) => vec![
+            i(g::FOLDER, tr("Open"), Act::ViewFolder(Some(name.clone()))),
+            None,
+            bad(g::DELETE, tr("Delete"), Act::RemoveFolder(name.clone())),
+        ],
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
@@ -148,18 +153,19 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::Bar => {
             let mut v = vec![];
-            if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
-            }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
-                i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
-                None,
-                i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v.extend(crate::tools::TOOLS[..crate::tools::IN_MENU].iter().map(|t| i(t.glyph, tr(t.name), Act::Run(t.line.into(), false))));
+            v.extend([None, i(g::FOLDER, tr("Files"), Act::Files), i(g::SPEED, tr("Task Manager"), Act::Tasks)]);
+            if !st.permanent.active {
+                v.push(i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer));
+            }
+            if !st.permanent.fixed() {
+                v.extend([None, i(g::CLOSE, tr("Quit"), Act::Quit)]);
+            }
             v
         }
         Menu::Keyboard => st.keyboards.iter().map(|k| i(if k.id == st.keyboard { g::CHECK } else { g::KEYBOARD }, &k.name, Act::Keyboard(k.id))).collect(),
@@ -185,7 +191,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         ],
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
-            let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
+            let mut rows = vec![];
+            // Its own menu is out of reach, so at least offer to bring it up.
+            if let Some(n) = st.tray.iter().position(|t| t.pin_key == *key && t.stand_in.is_some()) {
+                rows.push(i(g::WINDOW, tr("Open"), Act::Tray(n)));
+            }
+            rows.push(i(glyph, label, super::quick::toggle_pin(key.clone())));
             if let Some(pid) = pid {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }

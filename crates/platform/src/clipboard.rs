@@ -200,6 +200,42 @@ fn as_dib(p: &Pixels) -> Vec<u8> {
     }
     b
 }
+/// Copy an opaque crop straight from the frozen desktop to Windows' clipboard storage.
+/// Rows in a CF_DIB are bottom-up. The source alpha from BitBlt is undefined.
+fn crop_rows(dst:&mut [u8], src:&[u8], stride:usize, width:usize) {
+    for (to,from) in dst.chunks_exact_mut(width).rev().zip(src.chunks(stride)) {
+        to.copy_from_slice(&from[..width]);
+        for a in to[3..].iter_mut().step_by(4) { *a=255; }
+    }
+}
+pub fn write_crop(owner:isize, source:&[u8], stride:usize, w:u32,h:u32)->bool {
+    let width=w as usize*4;
+    if width==0 || h==0 || w>20000 || h>20000 || stride<width
+        || stride.checked_mul(h as usize-1).and_then(|n|n.checked_add(width)).is_none_or(|n|n>source.len()) {return false;}
+    let header=BITMAPINFOHEADER{biSize:40,biWidth:w as i32,biHeight:h as i32,biPlanes:1,biBitCount:32,..Default::default()};
+    let len=width*h as usize;
+    unsafe {
+        let Ok(g)=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,len+40) else{return false};
+        let ptr=GlobalLock(g).cast::<u8>();
+        if !ptr.is_null() {
+            ptr.cast::<BITMAPINFOHEADER>().write_unaligned(header);
+            crop_rows(std::slice::from_raw_parts_mut(ptr.add(40),len),source,stride,width);
+            let _=GlobalUnlock(g);
+            if let Some(_open)=Open::new(owner) {
+                if EmptyClipboard().is_ok() && SetClipboardData(CF_DIB.0 as u32,Some(HANDLE(g.0))).is_ok(){return true;}
+            }
+        }
+        let _=GlobalFree(Some(g));
+        false
+    }
+}
+#[test]
+fn crop_skips_padding_and_reverses_rows(){
+    let mut dst=[0;8];
+    crop_rows(&mut dst,&[1,2,3,0,9,9,9,9,4,5,6,0],8,4);
+    assert_eq!(dst,[4,5,6,255,1,2,3,255]);
+}
+
 fn put(format: u32, data: &[u8]) -> bool {
     unsafe {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };

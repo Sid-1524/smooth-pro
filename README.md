@@ -1,6 +1,14 @@
+## About this fork and acknowledgements
+
+This is Sid-1524's integration of [Smooth Pro](https://github.com/MMETehrani/smooth-pro) and the newer [Smooth Desktop](https://github.com/laroping/smooth-desktop), based on the original [Smooth](https://github.com/fursonek/smooth). Thank you to their authors, contributors and the [WinRust](https://github.com/laroping/winrust) contributors whose components are included. See `LICENSE`, `licenses/winrust/` and the component license files for license terms. This project is distributed under GPL-3.0-only.
+
+Updates for this fork are published at [Sid-1524/smooth-pro releases](https://github.com/Sid-1524/smooth-pro/releases). The updater checks the release version and verifies the GitHub-provided SHA-256 digest before installing an update. To publish an update, increment the workspace version and push a matching `vX.Y.Z` tag; GitHub Actions builds and publishes `smooth-desktop.exe`.
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Pro floating glass bar over three wallpapers"></p>
 
 <h1 align="center">Smooth Pro</h1>
+
+> This working branch integrates Smooth Pro `523f9ce` with Smooth Desktop `e3cefb2` (1.0.5). It keeps the Smooth Pro profile in `%LOCALAPPDATA%\Smooth`. Automatic updates are disabled because neither upstream publishes this combined build.
 
 <p align="center">
   <b>The fast-moving, feature-packed community fork of <a href="https://github.com/fursonek/smooth">Smooth</a> for Windows 11.</b><br>

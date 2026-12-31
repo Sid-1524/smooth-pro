@@ -58,10 +58,19 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = st.windows_on(id, ctx.monitor).len().max(1);
+            let windows = st.windows_on(id, ctx.monitor);
+            let n = windows.len().max(1);
+            let mut width = 256.0;
+            if let [w] = windows.as_slice() {
+                let mut bounds = windows_sys::Win32::Foundation::RECT::default();
+                if !w.minimized && unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(w.hwnd as _, &mut bounds) } != 0 {
+                    let aspect = (bounds.right - bounds.left) as f32 / (bounds.bottom - bounds.top).max(1) as f32;
+                    width = (42.0 + 128.0 * aspect).round().clamp(174.0, 256.0);
+                }
+            }
             let cols = n.min(4) as f32;
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
+            (if n == 1 { width } else { cols * 236.0 + 20.0 }, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
             Island::Notifications => {
@@ -72,10 +81,11 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
                 let body_h = if st.notes.is_empty() { 148.0 } else { total.clamp(110.0, max_body) };
                 (408.0, (PAD * 2.0 + 38.0 + body_h).min(max_h))
             }
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (320.0, PAD * 2.0 + 28.0 + 92.0 + 8.0 + 48.0 + 8.0 + 54.0 + 20.0),
+            Island::Memory => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + 42.0),
+            Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Ai => (360.0, (PAD * 2.0 + 36.0 + plans_height(st)).min(max)),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -146,11 +156,20 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 ui.out.body = Some((a, total));
             }
         }
+        Island::Ai => limits(ui, a),
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
+            let name = match st.freed {
+                Some(None) => tr("Cleaning up…").to_string(),
+                Some(Some(0)) => tr("Nothing to clean up").to_string(),
+                Some(Some(n)) => tr("Freed {}").replace("{}", &bytes(n)),
+                None => tr("Clean up the background").to_string(),
+            };
+            ui.button(a.cut_bottom(34.0), None, &name, Kind::Normal, Act::Clean).tip = Some(tr("Ends what Windows keeps running for nothing. Your apps stay").into());
+            a.cut_bottom(8.0);
             top(ui, a, true);
         }
         Island::Cpu => {
@@ -231,7 +250,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
-        Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -361,7 +379,6 @@ pub fn window_name(w: &Window) -> String {
     }
     .to_string()
 }
-/// The accounts of the panel.
 fn plans(st: &State) -> impl Iterator<Item = &Plan> {
     st.accounts.iter().zip(seats(&st.cfg.ai, &st.accounts)).filter(|x| x.1 != Seat::Hidden).map(|x| x.0)
 }
@@ -578,7 +595,7 @@ fn app_windows(ui: &mut Ui, id: &str) {
     let rows = list.len().div_ceil(4).max(1);
     let step = ((area.h - 20.0) / rows as f32).min(176.0);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0, step - 6.0);
+        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * step, PREVIEW.0.min(area.w - 26.0), step - 6.0);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -599,10 +616,13 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     if shot.h <= 0.0 {
         return;
     }
-    ui.p.fill(shot, 9.0, ui.c.card);
     if !w.minimized {
+        // Nothing behind it: that would show as grey strips beside a window of another shape.
         ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+        return;
+    }
+    ui.p.fill(shot, 9.0, ui.c.card);
+    if let Some(id) = ui.st.owner.get(&w.hwnd) {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
                 let side = (shot.h - 16.0).min(104.0);

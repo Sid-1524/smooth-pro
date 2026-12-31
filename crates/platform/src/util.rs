@@ -35,13 +35,33 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// Keep the existing Smooth Pro profile, or use `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join("Smooth")
+}
+
+/// Active Phone Link mounts, excluding ordinary directories left by older pairings.
+pub fn linked_phones(home: &std::path::Path) -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT};
+    let mut phones: Vec<_> = std::fs::read_dir(home.join("CrossDevice")).into_iter().flatten().flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
+            let handle = unsafe { FindFirstFileW(name.as_ptr(), &mut data) };
+            if handle == INVALID_HANDLE_VALUE { return None; }
+            unsafe { FindClose(handle); }
+            let attrs = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
+            (data.dwFileAttributes & attrs == attrs).then_some(path)
+        }).collect();
+    phones.sort();
+    phones
 }
 
 pub fn now() -> i64 {
@@ -110,6 +130,20 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 }
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
+}
+/// `key\\sub`, gone by itself when the user signs out, whatever happens to us until then.
+/// What is above `key` stays: other programs could not write below it otherwise.
+pub fn reg_volatile(root: HKEY, key: &str, sub: &str) -> Result<()> {
+    unsafe {
+        let mut k = HKEY::default();
+        if let Some((above, _)) = key.rsplit_once('\\') {
+            RegCreateKeyExW(root, &HSTRING::from(above), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut k, None).ok()?;
+            let _ = RegCloseKey(k);
+        }
+        let path = format!(r"{key}\{sub}");
+        RegCreateKeyExW(root, &HSTRING::from(path), None, None, REG_OPTION_VOLATILE, KEY_WRITE, None, &mut k, None).ok()?;
+        RegCloseKey(k).ok()
+    }
 }
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
@@ -243,11 +277,20 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 }
 
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
+/// With what stands for `%NAME%` in it.
+pub fn expand(s: &str) -> String {
+    let mut b = [0u16; 2048];
+    let n = unsafe { windows::Win32::System::Environment::ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut b)) } as usize;
+    if n == 0 || n > b.len() { s.to_string() } else { String::from_utf16_lossy(&b[..n - 1]) }
+}
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    run_in(target, args, admin, &dir)
+}
+pub fn run_in(target: &str, args: &str, admin: bool, dir: &str) -> bool {
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
@@ -355,9 +398,8 @@ pub fn foreground(w: HWND) {
         // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
         // programs; then only the way Alt+Tab goes is open.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else {
+        // The same way is left when a program that runs as administrator is in front: it swallows our input without a word.
+        if SendInput(&nothing, size_of::<INPUT>() as i32) != 1 || !SetForegroundWindow(w).as_bool() {
             SwitchToThisWindow(w, true);
         }
     }
@@ -370,6 +412,13 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     });
     if let Err(e) = r {
         eprintln!("cannot start a thread: {e}");
+    }
+}
+
+/// Let everything else go first.
+pub fn low_priority() {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     }
 }
 
@@ -483,9 +532,5 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
-    }
-    #[test]
-    fn sums() {
-        assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

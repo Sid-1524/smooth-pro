@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 smooth-core.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = ["UI_Core", "UI_Input"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Graphics_Gdi", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
 windows-core.workspace = true
 windows-collections.workspace = true

@@ -8,20 +8,22 @@ use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
+use std::path::PathBuf;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// Everything that arrives from other threads.
 pub enum Msg {
+    Touchpad(os::touchpad::Gesture),
+    Limits(Vec<Plan>, Found),
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
@@ -34,7 +36,17 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats),
+    Top(Vec<os::stats::Process>),
+    Release(crate::update::Answer),
+    /// The new version is here and works, or what went wrong.
+    Fetched(Result<smooth_core::release::Version, String>),
+    /// It has taken the place of this one, which can end.
+    Swapped(Result<(), String>),
+    /// Permanent mode was switched, or not.
+    Permanent(crate::permanent::Outcome),
+    /// How much memory the cleaning gave.
+    Freed(u64),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -62,17 +74,13 @@ pub enum Msg {
     GoogleSync(Result<os::google::SyncData, String>),
     ImportStartLayout(String),
     Github(Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
-    Release(crate::update::Answer),
-    /// How much of the new version is here, 0–1.
-    Fetched(f32),
-    /// It is in place, or what went wrong.
-    Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
+    /// Windows shows another picture than before.
+    OtherWallpaper,
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -111,24 +119,27 @@ impl Link {
     }
 }
 
-/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+/// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads. What was asked
+/// for last comes first: that is what is on the screen now.
+pub struct Loader(Arc<(Mutex<Vec<(String, Option<isize>)>>, Condvar)>);
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
-        let rx = Arc::new(Mutex::new(rx));
+        let all = Arc::new((Mutex::new(vec![]), Condvar::new()));
         for _ in 0..4 {
-            let (rx, link) = (rx.clone(), link.clone());
+            let (all, link) = (all.clone(), link.clone());
             thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
+                let mut list = all.1.wait_while(all.0.lock().unwrap(), |l: &mut Vec<(String, Option<isize>)>| l.is_empty()).unwrap();
+                let Some((key, window)) = list.pop() else { continue };
+                drop(list);
                 let p = crate::icons::load(&key, window);
                 link.send(Msg::Icon(key, p));
             });
         }
-        Loader(tx)
+        Loader(all)
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        self.0 .0.lock().unwrap().push((key, window));
+        self.0 .1.notify_one();
     }
 }
 
@@ -205,12 +216,14 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 
 #[derive(Clone, Copy)]
 pub struct StatsAsk {
+    pub network: bool,
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    /// Also list which programs take the most.
+    pub top: bool,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Measures the computer when asked.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -218,17 +231,13 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
         let mut s = os::stats::Sampler::default();
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
-                ask = next;
+                ask = StatsAsk { top: ask.top || next.top, ..next };
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
-                None => {
-                    s.clear_top();
-                    None
-                }
-            };
-            link.send(Msg::Stats(now, list));
+            // The list first: a disk that has to wake up can hold up the rest for seconds.
+            if ask.top {
+                link.send(Msg::Top(s.top(6)));
+            }
+            link.send(Msg::Stats(s.sample_requested(ask.disks, ask.disk_activity, ask.network)));
         }
     });
     tx
@@ -257,6 +266,25 @@ pub fn apps(link: &Link) {
         if APPS.load(SeqCst) == turn {
             link.send(Msg::Apps(v));
         }
+    });
+}
+/// Have the icons of all apps on the disk, so that Start has them at once. Costs something only the first
+/// time and after a while, and then takes it easy.
+pub fn keep_icons(ids: Vec<String>) {
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    let turn = TURN.fetch_add(1, SeqCst) + 1;
+    thread("icons", move || {
+        os::util::low_priority();
+        std::thread::sleep(Duration::from_secs(4));
+        for id in ids {
+            if TURN.load(SeqCst) != turn {
+                return;
+            }
+            if crate::icons::keep(&id) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        crate::icons::sweep();
     });
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the
@@ -317,9 +345,27 @@ pub fn files(link: &Link, query: String) {
         const MAX: usize = 8;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
+        if let Some(path) = os::files::typed_path(&query) {
+            let hits = os::files::at(&path, MAX);
+            if current() {
+                link.send(Msg::Files(query, hits));
+            }
+            return;
+        }
+        // What is in memory first, then what only the index of Windows knows.
+        let mut hits = os::files::quick(&query, MAX);
+        if !hits.is_empty() && current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
+        }
+        if hits.len() < MAX && current() {
+            for h in os::files::search(&query, MAX).unwrap_or_default() {
+                if hits.len() < MAX && !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
+                    hits.push(h);
+                }
+            }
+            if current() {
+                link.send(Msg::Files(query.clone(), hits.clone()));
+            }
         }
         if hits.len() < MAX && current() {
             let more = os::files::elsewhere(&query, MAX - hits.len());
@@ -536,6 +582,9 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
+    // A big picture takes longer than a small one. Only the last one asked for counts.
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let mine = LAST.fetch_add(1, SeqCst) + 1;
     let link = link.clone();
     thread("wallpaper", move || {
         let small = os::wallpaper::pixels(&os::wallpaper::current(main.0, main.1), 320, 180);
@@ -548,7 +597,9 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+        if LAST.load(SeqCst) == mine {
+            link.send(Msg::Wallpaper(small, accent, blurred));
+        }
     });
 }
 

@@ -414,6 +414,10 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let mut ring = vec![0f32; N];
         let mut at = 0;
         let mut dance = Dance::default();
+        // What the bars were last told.
+        let mut told = [0f32; BANDS];
+        let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect();
+        let (mut re, mut im) = (vec![0f32; N], vec![0f32; N]);
         while LISTENING.load(Relaxed) == me {
             std::thread::sleep(Duration::from_millis(33));
             if LISTENING.load(Relaxed) != me {
@@ -432,8 +436,11 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
             }
-            if let Some(levels) = dance.step(if any { bands(&ring, at, rate) } else { [SILENCE; BANDS] }) {
-                if LISTENING.load(Relaxed) == me {
+            if let Some(levels) = dance.step(if any { bands(&ring, at, rate, &window, &mut re, &mut im) } else { [SILENCE; BANDS] }) {
+                // A bar is some 20 pixels tall: less than a hundredth is not to be seen, and every word costs a frame.
+                let news = levels == [0.0; BANDS] || levels.iter().zip(told).any(|(o, t)| (o - t).abs() > 0.01);
+                if news && LISTENING.load(Relaxed) == me {
+                    told = levels;
                     *flat = levels == [0.0; BANDS];
                     post(levels);
                 }
@@ -492,10 +499,12 @@ impl Dance {
 }
 
 /// Loudness of five bands in dB, from the last `N` samples.
-fn bands(ring: &[f32], at: usize, rate: f32) -> [f32; BANDS] {
-    let mut re: Vec<f32> = (0..N).map(|i| ring[(at + i) % N] * (0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos())).collect();
-    let mut im = vec![0f32; N];
-    fft(&mut re, &mut im);
+fn bands(ring: &[f32], at: usize, rate: f32, window: &[f32], re: &mut [f32], im: &mut [f32]) -> [f32; BANDS] {
+    for (i, r) in re.iter_mut().enumerate() {
+        *r = ring[(at + i) % N] * window[i];
+    }
+    im.fill(0.0);
+    fft(re, im);
     const EDGES: [f32; BANDS + 1] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0];
     std::array::from_fn(|b| {
         let i = |hz: f32| ((hz * N as f32 / rate) as usize).clamp(1, N / 2 - 1);
@@ -541,15 +550,19 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn listen(ring: &[f32]) -> [f32; BANDS] {
+        let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect();
+        bands(ring, 0, 48000.0, &window, &mut vec![0.0; N], &mut vec![0.0; N])
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {
             let ring: Vec<f32> = (0..N).map(|i| (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin() * 0.5).collect();
-            let b = bands(&ring, 0, 48000.0);
+            let b = listen(&ring);
             let top = (0..BANDS).max_by(|x, y| b[*x].total_cmp(&b[*y])).unwrap();
             assert_eq!(top, band, "{hz} Hz: {b:?}");
         }
-        assert!(bands(&vec![0.0; N], 0, 48000.0).iter().all(|db| *db < SILENCE + 1.0));
+        assert!(listen(&vec![0.0; N]).iter().all(|db| *db < SILENCE + 1.0));
     }
     #[test]
     fn silence_settles_to_exact_zero_and_goes_idle() {

@@ -1,4 +1,4 @@
-//! Fetching documents, and new versions of the program.
+//! Fetching documents.
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::E_INVALIDARG;
@@ -79,12 +79,13 @@ pub fn request(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&
         Ok(text)
     }
 }
-/// The server has answered that there is no such thing.
-pub fn missing(e: &Error) -> bool {
-    e.code() == status(404)
-}
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
+}
+
+/// Whether the server answered that there is no such thing.
+pub fn missing(e: &Error) -> bool {
+    e.code() == status(404)
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
@@ -105,7 +106,7 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
-        let agent = HSTRING::from(concat!("Smooth/", env!("CARGO_PKG_VERSION")));
+        let agent = HSTRING::from(concat!("SmoothDesktop/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
         // No compression: with it, reading fails on some machines, and the documents are small.

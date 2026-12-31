@@ -10,14 +10,11 @@ use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
-use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
-use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::tasks::Task;
-use smooth_core::usage::{Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -41,6 +38,11 @@ pub fn run(args: &[String]) -> Result<()> {
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
+        if name=="snip" {
+            let (w,h)=((368.*scale).round() as u32,(76.*scale).round() as u32);
+            let bgra=gfx.offscreen(w,h,scale,|p|crate::snip::draw(p,&st.pal,None,0.,if has("hover") { 1 } else { 0 }))?;
+            return os::image::save_png(std::path::Path::new(args.get(1).map_or("out.png",String::as_str)),&Pixels{w,h,bgra});
+        }
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
             let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && smooth_core::i18n::find(a).is_none() && !a.contains('=')).collect();
@@ -96,6 +98,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "home" => {
             st.tab = Tab::Calendar;
             st.cfg.home.timeline = false;
+            What::Home
+        }
+        "home-exact" => {
+            (st.timer, st.timer_exact) = (None, true);
             What::Home
         }
         "month" => {
@@ -168,6 +174,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             };
             What::Start
         }
+        "find" => {
+            st.field = Some(Field::Search);
+            What::Find
+        }
+        "find-results" => {
+            st.drafts.insert(Field::Search, TextBox::new("no"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "no");
+            What::Find
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -175,15 +191,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
-        "update" | "updating" | "updated" | "stuck" => {
-            st.update = new_version(name != "updated");
-            match name {
-                "updating" => st.update.stage = Stage::Fetching(0.46),
-                "stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
-                _ => {}
-            }
-            What::Update
-        }
         "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
             copy(st);
             if name.ends_with("pictures") {
@@ -209,14 +216,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "about" => {
-            st.update = new_version(true);
-            What::Settings(Page::About)
-        }
-        "newer" => {
-            st.update = new_version(true);
-            What::Home
-        }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
@@ -228,6 +227,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-display" => { st.screens.clear(); What::Quick(Quick::Main) },
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -251,7 +251,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             match name {
                 "tray-bar" => {
-                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai));
+                    st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
                     st.tasks.retain(|t| matches!(t.id.as_str(), "Microsoft.Windows.Explorer" | "MSEdge" | "Notes"));
                     st.code = None;
                     return Some(vec![]);
@@ -277,14 +277,29 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-keyboard" => What::Menu(Menu::Keyboard),
-        "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-bar" => What::Menu(Menu::Bar),
+        "find-tool" => {
+            st.drafts.insert(Field::Search, TextBox::new("disk management"));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, "disk management");
+            What::Find
+        }
         "menu-language" => What::Menu(Menu::Language),
+        "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "permanent")) => {
+                st.permanent = crate::state::Permanent { on: true, ..Default::default() };
+                What::Settings(Page::General)
+            }
+            Some(("menu", "permanent")) => {
+                st.permanent = crate::state::Permanent { on: true, active: true, ..Default::default() };
+                What::Menu(Menu::Bar)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => {
                 let isl = island(i)?;
@@ -401,7 +416,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 st.selected = v as usize;
                 st.switch.truncate(6);
             }
-            ("search", _) if !value.is_empty() => {
+            ("search" | "find", _) if !value.is_empty() => {
                 st.drafts.insert(Field::Search, TextBox::new(value));
                 st.results = crate::search::results(&st, value);
                 st.selected = 0;
@@ -453,7 +468,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&what, r), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -469,22 +484,6 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
     Ok(())
 }
 
-fn new_version(newer: bool) -> Update {
-    let own = Version::own();
-    let item = |t: &str| Note::Item(t.into());
-    let notes = vec![
-        Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
-        item("Windows can be moved to another screen by dragging their preview."),
-        Note::Head("Better".into()),
-        item("Alt+Tab lays windows out wider than tall."),
-        item("Notifications show the picture of whoever wrote."),
-    ];
-    let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
-    Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
-}
-
 fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
@@ -492,7 +491,7 @@ fn agent(title: &str, phase: Phase) -> Agent {
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
-        p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
+        p.fill(rect(r.x - g, r.y - g + 2.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.011 } else { 0.005 }));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
     p.stroke(r, radius, 1.0, st.pal.rim);
@@ -574,7 +573,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(&what, r));
                     view(p, st, ctx, &what, r);
                 }
             }
@@ -582,11 +581,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 let with_phone = *x == What::Start && views::start::show_phone(st, ctx);
                 let main_w = if with_phone { w - 80.0 - views::start::PHONE_GAP - views::start::PHONE_W } else { w - 80.0 };
                 let r = rect(40.0, 40.0, main_w, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(x, r));
                 view(p, st, ctx, x, r);
                 if with_phone {
                     let pr = rect(r.right() + views::start::PHONE_GAP, r.y, views::start::PHONE_W, r.h);
-                    glass(p, st, pr, views::radius(&What::Phone, pr.h));
+                    glass(p, st, pr, views::radius(&What::Phone, pr));
                     view(p, st, ctx, &What::Phone, pr);
                 }
             }
@@ -844,13 +843,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
     });
-    let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
-    let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
-    st.accounts = vec![
-        plan("claude", "Claude", "Claude", vec![win("", 58.0, 7200, 18000), win("", 34.0, 4 * 86400, 7 * 86400)], 0),
-        plan("codex", "Codex", "Codex", vec![win("", 81.0, 9000, 18000), win("", 61.0, 2 * 86400, 7 * 86400)], 4000),
-    ];
-    st.found = crate::jobs::Found { t3: Some(2), claude: true, ..Default::default() };
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
         for (i, a) in ids.iter().enumerate().take(5) {
@@ -861,4 +853,72 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Light under the pointer that all but touches what is beside it looks like a mistake.
+    #[test]
+    fn highlights_keep_apart() {
+        let _queue = unsafe {
+            let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap()
+        };
+        let gfx = Gfx::new().unwrap();
+        let sh = &gfx.shared;
+        let mut names: Vec<String> = "home home-exact month notes start search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
+            .split(' ')
+            .map(String::from)
+            .collect();
+        names.extend(Page::ALL.iter().map(|p| format!("settings-{p:?}").to_lowercase()));
+        names.extend(Island::ALL.iter().map(|i| format!("widget-{i:?}").to_lowercase()));
+        let mut bad = vec![];
+        for full in &names {
+            let mut st = demo(true, None, None);
+            let name = full.split(':').next().unwrap();
+            let Some(list) = pick(&mut st, name) else { panic!("{name}") };
+            let Some(what) = list.first() else { continue };
+            if full.ends_with(":file") {
+                let f = os::files::Hit { name: "win.ini".into(), path: r"C:\Windows\win.ini".into(), folder: false };
+                st.results = vec![crate::search::file_hit(&f)];
+                st.selected = 0;
+            }
+            let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+            let (w, h) = views::size(&st, sh, ctx, what);
+            let mut all = vec![];
+            gfx.offscreen(w as u32, h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                views::draw(&mut ui, what);
+                let out = ui.out;
+                let body = out.body;
+                all.push(out.spots);
+                if let Some((a, h)) = body {
+                    p.inner(rect(0.0, 0.0, a.w, h), |p| {
+                        let mut ui = Ui::new(p, &st, ctx);
+                        views::body(&mut ui, what);
+                        all.push(ui.out.spots);
+                    });
+                }
+            })
+            .unwrap();
+            for spots in all {
+                let lit: Vec<&Spot> = spots.iter().filter(|s| s.glow.is_some()).collect();
+                for (i, a) in lit.iter().enumerate() {
+                    for b in &lit[i + 1..] {
+                        let dx = (b.r.x - a.r.right()).max(a.r.x - b.r.right());
+                        let dy = (b.r.y - a.r.bottom()).max(a.r.y - b.r.bottom());
+                        let gap = dx.max(dy);
+                        // The parts of a switch share one trough, and in a menu there is never more than one light.
+                        let switch = dx > dy && matches!((&a.role, &b.role), (Role::Radio(_), Role::Radio(_)));
+                        let menu = full.starts_with("menu");
+                        if gap > -0.5 && gap < 3.9 && dx.min(dy) < -4.0 && !switch && !menu {
+                            bad.push(format!("{full}: {gap:.1} {} {:?} | {:?}", if dy > dx { "v" } else { "h" }, a.label, b.label));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
+    }
 }

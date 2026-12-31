@@ -19,7 +19,7 @@ pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
-const LINE: f32 = 34.0;
+const LINE: f32 = 36.0;
 const LIB_POD_SZ: f32 = 144.0;
 const LIB_POD_H: f32 = LIB_POD_SZ + 30.0;
 const LIB_GAP: f32 = 16.0;
@@ -674,7 +674,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     }
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
         let r = a.cut_top(ROW);
-        let q = r.inset(0.0, 1.5);
+        let q = r.inset(0.0, 2.0);
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
         }
@@ -716,7 +716,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         if side.h < LINE {
             break;
         }
-        side.cut_top(2.0);
+        side.cut_top(4.0);
         let mut r = side.cut_top(32.0);
         let bad = *gl == g::DELETE;
         ui.spot(r, l, 10.0, act.clone());
@@ -726,3 +726,5 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
     }
 }
+
+pub fn ungroup(bar: &mut smooth_core::config::Bar, name: &str) { bar.desktop_start_folders.retain(|_, group| group != name); }

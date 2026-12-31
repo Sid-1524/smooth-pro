@@ -1,28 +1,99 @@
 # Changes
 
-What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+## 1.0.6
+
+- Configure three- and four-finger swipe actions in Shortcuts, including desktop switching and a two-desktop overview.
+- Publish this integration and updates through Sid-1524/smooth-pro.
+
+## 1.0.5
+
+- Smooth Quick Search and panel corners in Permanent mode and prevent black edge flashes during redraws.
+- Restore background blur for context menus over Start.
+- Delete a Start folder from its context menu or header while keeping its apps pinned in order.
+
+## 1.0.4
+
+- Organize pinned Start apps into folders from the right-click menu.
+- Drag Settings by its header. Choose Win+I or Win+Shift+I in Shortcuts to open Smooth settings. The shortcut is off by default.
+- Start now sits at the right end of the app island. Choose Left under Settings > Bar > Start to restore the previous layout.
+- Drag the volume slider directly in the pill without moving the island.
+- Improve Live Glass edges in Quick Search and other panels, and tighten folder hover feedback.
+- Reduce redundant screenshot redraws and file badge work in large folders.
+- Prevent unintended Start activation after Windows shortcuts.
+
+## 1.0.3
+
+- Prevent leftover selection lines when reversing a screenshot drag.
+- Double-clicking a selected folder in Smooth Explorer now opens it reliably.
+- Recognize more touchpad shortcuts for window switching and search. Settings now show how to map swipes and taps in Windows.
+
+## 1.0.2
+
+- Keep the default HTML preview background white when switching files with the arrow keys.
+- Adjusted the hover gap between Drag to capture and Full screen.
+
+## 1.0.1
+
+- Smoother live glass panels, improved fullscreen handling, configurable tray icons and bar spacing.
+- Drag files over an app to bring it forward, or over empty bar space to reveal that monitor's desktop.
+- Optional screenshot tool and scrollable HTML and PDF previews, with EXR and HDR image support.
+- Type to filter the current folder. Downloads now shows folders first by default.
+- Wallpaper changes refresh the bar and accent colours (thanks to @r1verie, #9).
+
+- Permanent mode: Windows starts Smooth Desktop instead of Explorer, with a desktop of its own and several ways back.
+- The look into a file with the space bar opens at once, also for large pictures, films and music. Nothing in it waits for the disk or the player any more.
+- The desktop that this program can show wakes the processor less often, and finds its wallpaper by itself.
+
+## 1.0.0
+
+The first version of Smooth Desktop. It starts from Smooth 0.6.0 and the explorer and task manager of WinRust, and makes one program of them.
+
+### New
+
+- A file explorer with tabs, thumbnails, archives, search, renaming of many files and undo. Win+E, folders and shortcuts open in it.
+- A look into the selected file with the space bar: pictures, Photoshop files, music and videos.
+- A task manager with processes, performance, startup, services and rules. Ctrl+Shift+Esc opens it.
+- The menu of the desktop, and pasting there, work like in the explorer.
+- New versions install themselves while you are away, without a question. The switch is "Auto-update" under Settings â†’ About.
+- Commands and tools of Windows in the search.
+
+### Better
+
+- One look and one way of moving for everything. Tabs, menus, dialogs and lists follow exact time, so nothing jumps.
+- The text cursor glides and fades instead of blinking.
+- The explorer opens without waiting for drives. Their names and free space are read in the background.
+- Icons stand exactly in the middle of their highlight, and gaps are equal.
+- Cut files fade at once, also while another program keeps the clipboard busy.
+- Less memory and processor time at rest.
+
+### Not here
+
+- The limits of AI plans.
+
+# Changes of Smooth, before this version
+
+What follows was written for [Smooth](https://github.com/fursonek/smooth), by its authors.
 
 ## 0.6.0
 
 ### New
 
+- Alt+Space opens a quick search in any program: one line in the upper part of the screen, with what it finds below. It can be switched
+  off under Settings â†’ Shortcuts.
 - Smooth speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
   Russian, Japanese, Korean, and Chinese in both ways of writing. It follows the language of Windows, or the one you choose under
-  Settings → General.
+  Settings â†’ General.
 - "Dentist tomorrow 3pm" works in all of them, and so does a timer. Smooth also understands the languages of the keyboards you have
   installed.
-- A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings → Bar →
+- A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings â†’ Bar â†’
   Islands. It can be dragged along the bar like the others.
-- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings → Shortcuts.
+- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings â†’ Shortcuts.
 - Win+N opens the notifications, Win+Ctrl+V the volume of each app, and Ctrl+Esc opens Start.
 - The clipboard list has a button that clears everything you did not keep, and buttons to copy, keep and delete on the chosen row.
-- The limits of Claude can come from the Claude app, without Claude Code. Choose it under Settings → AI limits.
 - A click on the cover or the title of a song opens its player.
 - Alt+Tab shows a picture of minimized windows.
 - Your own events count down in the pill, not only those from calendar links.
 - The list of Wi-Fi networks has a button to look again.
-- Every download comes with a checksum and a proof that it was built from the public code.
 
 ### Better
 
@@ -55,7 +126,6 @@ those who use Smooth: what they will notice, in plain words.
 - Space on a button no longer types a space into the search field as well.
 - Cleared notifications stay cleared.
 - The pill names only programs that really use the microphone.
-- The limits of Codex come from the newest session of the account you use.
 - Events that repeat once a quarter, every two weeks or on extra dates show on the right days.
 - Login codes that look like a year are found, and telephone numbers are not taken for one.
 - The calculator reads 5,000 as five thousand, and a price is no longer taken for a time.
@@ -75,14 +145,14 @@ More than fifty people made this version. For the languages, thank you @AlexBrin
 
 ### New
 
-- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings → Bar → Tray
+- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings â†’ Bar â†’ Tray
   icons.
-- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings → Bar.
-- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings → Bar.
+- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings â†’ Bar.
+- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings â†’ Bar.
 - The preview of a player has buttons for previous, pause and next, and they reach that player and no other.
 - The volume of each app is one click away: the arrow next to the volume in quick settings.
 - The size of the app icons on the bar can be chosen, from 16 to 32 pixels.
-- A middle click can close an app instead of opening a new window. There is a switch for it under Settings → Bar.
+- A middle click can close an app instead of opening a new window. There is a switch for it under Settings â†’ Bar.
 - The disk island can show how busy the disk is instead of the free space.
 - The accent can be the one of Windows. That also follows programs with moving wallpapers when they set it.
 - The brightness of a screen that shows HDR can be changed.
@@ -148,7 +218,7 @@ Most of this comes from people who found the cause or sent the fix. Thank you @s
   right where you were typing. What you need often can be kept for good.
 - A screenshot flies into the pill and waits there for a few seconds. Drag it into a chat or a folder, or point at it for a closer
   look and draw on it. It goes away by itself and stays in the list. If you would rather not see it, there is a switch under
-  *Settings → Notifications*.
+  *Settings â†’ Notifications*.
 - Everything in the list can be dragged out into any program.
 
 ### Better

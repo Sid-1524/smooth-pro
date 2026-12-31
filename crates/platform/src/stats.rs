@@ -1,6 +1,6 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
@@ -58,7 +58,6 @@ pub struct Sampler {
     /// `(creation_time, kernel + user)` per PID for `top()`.
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
-    top_at: Option<Instant>,
 }
 
 #[repr(C)]
@@ -142,6 +141,9 @@ fn cpu_times() -> (u64, u64) {
 
 impl Sampler {
     pub fn sample(&mut self, disks: bool, disk_activity: bool) -> Stats {
+        self.sample_requested(disks, disk_activity, true)
+    }
+    pub fn sample_requested(&mut self, disks: bool, disk_activity: bool, network: bool) -> Stats {
         let (idle, total) = cpu_times();
         let (di, dt) = (idle.saturating_sub(self.cpu.0), total.saturating_sub(self.cpu.1));
         let first = self.cpu.1 == 0;
@@ -155,7 +157,7 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx, link_mbps, iface) = traffic();
+        let (rx, tx, link_mbps, iface) = if network { traffic() } else { self.net = None; (0, 0, 0, String::new()) };
         let now = Instant::now();
         let (mut down, mut up, mut rx_delta, mut tx_delta) = (0.0, 0.0, 0u64, 0u64);
         if let Some((r0, t0, at)) = self.net {
@@ -164,7 +166,7 @@ impl Sampler {
             tx_delta = tx.saturating_sub(t0);
             (down, up) = (rx_delta as f64 / s, tx_delta as f64 / s);
         }
-        self.net = Some((rx, tx, now));
+        self.net = network.then_some((rx, tx, now));
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -186,20 +188,9 @@ impl Sampler {
         self.drives = seen;
     }
 
-    /// Drop cached per-process timings so reopening the widget starts fresh.
-    pub fn clear_top(&mut self) {
-        self.per_process.clear();
-        self.process_total = 0;
-        self.top_at = None;
-    }
-
-    /// The hungriest programs, processes of one program added together.
-    pub fn top(&mut self, n: usize, by_memory: bool) -> Vec<Process> {
-        let now = Instant::now();
-        // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
-        if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
-            self.clear_top();
-        }
+    /// The `n` programs that take the most memory and the `n` that work the hardest, processes of one
+    /// program added together. In no order.
+    pub fn top(&mut self, n: usize) -> Vec<Process> {
         let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
@@ -234,14 +225,15 @@ impl Sampler {
         }
         self.per_process = seen;
         self.process_total = total;
-        self.top_at = Some(now);
         let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
-        if by_memory {
-            out.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        } else {
-            out.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
-        }
-        out.truncate(n);
+        out.sort_by_key(|p| std::cmp::Reverse(p.memory));
+        let mut rest = out.split_off(n.min(out.len()));
+        // Whoever is in both lists is already in the first.
+        let mut busy: Vec<f32> = out.iter().chain(&rest).map(|p| p.cpu).collect();
+        busy.sort_by(|a, b| b.total_cmp(a));
+        let least = busy.get(n.saturating_sub(1)).copied().unwrap_or(0.0);
+        rest.retain(|p| p.cpu > 0.0 && p.cpu >= least);
+        out.extend(rest);
         out
     }
 }
@@ -318,9 +310,44 @@ pub fn disks() -> Vec<Disk> {
         .collect()
 }
 
+/// The file of a running program with this name, such as `player.exe`.
+pub fn running(name: &str) -> Option<String> {
+    let mut found = None;
+    unsafe {
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more && found.is_none() {
+            let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            if String::from_utf16_lossy(&e.szExeFile[..end]).eq_ignore_ascii_case(name) {
+                if let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, e.th32ProcessID) {
+                    let mut buf = [0u16; 1024];
+                    let mut len = buf.len() as u32;
+                    found = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok().then(|| String::from_utf16_lossy(&buf[..len as usize]));
+                    let _ = CloseHandle(p);
+                }
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn programs_are_listed_and_measured() {
+        let mut s = Sampler::default();
+        let t = Instant::now();
+        let first = s.top(6);
+        println!("{:?}", t.elapsed());
+        assert!(first.len() >= 6);
+        assert!(first.windows(2).all(|w| w[0].memory >= w[1].memory));
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(s.top(6).len() >= 6);
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
@@ -353,12 +380,6 @@ mod tests {
         assert_eq!(process_cpu(None, 10, 50, 100), 0.0);
         assert_eq!(process_cpu(Some((10, 20)), 10, 45, 100), 0.25);
         assert_eq!(process_cpu(Some((10, 20)), 99, 45, 100), 0.0);
-        let mut s = Sampler { process_total: 123, top_at: Some(Instant::now()), ..Default::default() };
-        s.per_process.insert(42, (10, 20));
-        s.clear_top();
-        assert!(s.per_process.is_empty());
-        assert_eq!(s.process_total, 0);
-        assert!(s.top_at.is_none());
     }
 
     #[test]

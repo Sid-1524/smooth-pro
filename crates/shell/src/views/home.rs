@@ -207,8 +207,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
                 Tab::Calendar => {
                     let grid = 34.0 + 22.0 + weeks(st) as f32 * 38.0 + 8.0;
                     let content = calendar_body_height(st, sh, inner_w);
-                    let max_body = (ctx.h - 24.0 - y - grid - 48.0 - PAD).max(170.0);
-                    let body_h = content.clamp(180.0, max_body.min(390.0));
+                    let max_body = (ctx.h - 24.0 - y - grid - 48.0 - PAD).clamp(0.0, 390.0);
+                    let body_h = content.max(180.0).min(max_body);
                     y += grid + body_h + 8.0 + 40.0 + PAD;
                 }
                 _ => {
@@ -240,11 +240,11 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
-    if let Some(r) = st.update.newer() {
+    if let crate::update::Stage::Ready(version) = &st.update {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.p.fill(b, 15.0, c.accent.alpha(0.18));
         ui.p.icon(g::DOWNLOAD, b, 14.0, c.accent);
-        ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
+        ui.spot(b, &tr("Update to {}").replace("{}", &version.to_string()), 15.0, Act::Open(What::Settings(Page::About)));
         head.cut_right(8.0);
     }
     let time = st.clock(minutes(st.now));
@@ -779,11 +779,11 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
         };
         Act::Day(next)
     };
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
+    ui.icon_button(head.cut_right(30.0).center(26.0, 26.0), g::RIGHT, tr("Later"), step(1));
+    ui.icon_button(head.cut_right(30.0).center(26.0, 26.0), g::LEFT, tr("Earlier"), step(-1));
     let mode_lbl = if st.cfg.home.timeline { tr("List") } else { tr("Timeline") };
     let mode_gl = if st.cfg.home.timeline { g::CALENDAR } else { g::CLOCK };
-    let mb = head.cut_right(30.0).center(28.0, 28.0);
+    let mb = head.cut_right(30.0).center(26.0, 26.0);
     if st.cfg.home.timeline {
         ui.p.fill(mb, 9.0, c.accent.alpha(0.18));
     }
@@ -793,10 +793,8 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
         ui.button(head.cut_right(64.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
     let title = if jalali { jalali_month_title(jday) } else { smooth_core::i18n::month_year(st.day) };
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    let w = ui.p.measure(&title, 14.0, 600) + 8.0;
+    let t = head.cut_left(w);
     ui.text(&title, t, 14.0, 600, c.text);
 
     let first = if jalali {
@@ -865,7 +863,7 @@ fn draw_calendar_chrome(ui: &mut Ui, a: &mut Rect) {
             } else {
                 long_date(d)
             };
-            ui.spot(q, &spot_label, 11.0, Act::Day(d)).role = Role::Radio(on);
+            ui.spot(q.inset(0.0, 1.0), &spot_label, 11.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
     a.cut_top(8.0);

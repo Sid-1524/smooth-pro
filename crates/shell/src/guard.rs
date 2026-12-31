@@ -20,6 +20,20 @@ fn spawn(how: &str, pid: u32) {
 pub fn start() {
     spawn("--guard", std::process::id());
 }
+/// In standalone mode the protected shell wrapper may be an older version. Give the current bar
+/// its own recovery watcher so hidden workspace windows still come back after a crash.
+pub fn start_workspaces() {
+    spawn("--workspace-watch", std::process::id());
+}
+pub fn watch_workspaces(pid: u32) {
+    unsafe {
+        if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(p, INFINITE);
+            let _ = CloseHandle(p);
+        }
+    }
+    if !running() { crate::workspaces::recover(); }
+}
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it.
 pub fn detach(pid: u32) {
@@ -43,8 +57,10 @@ pub fn watch(pid: u32) {
     };
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
+        crate::workspaces::recover();
         // It may have ended while the windows had stepped aside for one of them.
         wins::peek(None, 0);
+        crate::parts::give_folders();
         taskbar::restore();
     }
     let second = Duration::from_secs(1);
@@ -71,6 +87,11 @@ pub fn watch(pid: u32) {
             taskbar::settle();
         }
     }
+}
+
+/// Has Windows a desktop that Explorer made?
+pub fn shell_is_there() -> bool {
+    winrust_common::settings::explorer_ready()
 }
 
 /// Each data folder has its own instance.

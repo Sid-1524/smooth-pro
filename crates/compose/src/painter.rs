@@ -47,6 +47,8 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    /// The outlines of icons at a size of 64, and where their ink is.
+    shapes: RefCell<HashMap<char, Option<(ID2D1PathGeometry1, Rect)>>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
@@ -69,6 +71,7 @@ impl Shared {
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
+                shapes: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -175,19 +178,65 @@ impl Shared {
     }
 }
 
+enum Data {
+    /// Native 32-bit Windows DIB pixels. Keep their original allocation and alignment.
+    Words(Vec<u32>),
+    Incompressible(Vec<u8>),
+    Plain(Vec<u8>),
+    /// Deflated. Once uploaded, the pixels are only needed again when the graphics driver was reset.
+    Packed(Vec<u8>),
+}
+
 /// An image in main memory; uploaded once per device.
 pub struct Bitmap {
     pub w: u32,
     pub h: u32,
     /// Premultiplied BGRA.
-    pub bgra: Vec<u8>,
+    data: RefCell<Data>,
     gpu: RefCell<Option<(u64, ID2D1Bitmap1)>>,
 }
 
 impl Bitmap {
     pub fn new(w: u32, h: u32, bgra: Vec<u8>) -> Rc<Bitmap> {
         assert_eq!(bgra.len(), (w * h * 4) as usize);
-        Rc::new(Bitmap { w, h, bgra, gpu: RefCell::new(None) })
+        Rc::new(Bitmap { w, h, data: RefCell::new(Data::Plain(bgra)), gpu: RefCell::new(None) })
+    }
+    pub fn from_words(w:u32,h:u32,words:Vec<u32>)->Rc<Bitmap>{
+        assert_eq!(words.len(),w as usize*h as usize);
+        Rc::new(Bitmap { w,h,data:RefCell::new(Data::Words(words)),gpu:RefCell::new(None) })
+    }
+    /// Take less memory until it is uploaded again. Loses nothing, and costs something only the first time.
+    pub fn pack(&self) {
+        let mut data = self.data.borrow_mut();
+        if let Data::Plain(p) = &*data {
+            let mut small = miniz_oxide::deflate::compress_to_vec(p, 1);
+            small.shrink_to_fit();
+            if small.len() < p.len() / 4 * 3 {
+                *data = Data::Packed(small);
+            } else if let Data::Plain(bytes) = &mut *data {
+                bytes.shrink_to_fit();
+                *data = Data::Incompressible(std::mem::take(bytes));
+            }
+        }
+    }
+    /// The composition layer keeps its own copy after painting.
+    pub fn release_upload(&self) {
+        self.gpu.borrow_mut().take();
+    }
+    fn with<T>(&self, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        match &*self.data.borrow() {
+            Data::Words(p) => {
+                // All bytes are initialized and the vector remains borrowed throughout f.
+                let bgra=unsafe{std::slice::from_raw_parts(p.as_ptr().cast::<u8>(),std::mem::size_of_val(p.as_slice()))};
+                Some(f(bgra))
+            }
+            Data::Plain(p) | Data::Incompressible(p) => Some(f(p)),
+            Data::Packed(s) => {
+                let size = (self.w * self.h * 4) as usize;
+                let p = miniz_oxide::inflate::decompress_to_vec_with_limit(s, size).ok().filter(|p| p.len() == size)?;
+                Some(f(&p))
+            }
+        }
     }
 }
 
@@ -268,6 +317,14 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
     }
+    /// A small cross. The one of the icon font lands between pixels when it is this small, and looks crooked.
+    pub fn cross(&self, x: f32, y: f32, half: f32, width: f32, col: Color) {
+        if let Some(b) = self.brush(col) {
+            for s in [half, -half] {
+                unsafe { self.dc.DrawLine(v2(x - half, y - s), v2(x + half, y + s), &b, width, &self.gfx.shared.round) }
+            }
+        }
+    }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
         unsafe {
             let g = self.gfx.factory.CreatePathGeometry().ok()?;
@@ -275,6 +332,19 @@ impl<'a> Painter<'a> {
             build(&s);
             s.Close().ok()?;
             Some(g)
+        }
+    }
+    /// A filled shape whose corners are made round by a rim of `soft`.
+    pub fn polygon(&self, points: &[(f32, f32)], soft: f32, col: Color) {
+        let (Some((first, rest)), Some(b)) = (points.split_first(), self.brush(col)) else { return };
+        let Some(g) = self.path(|s| unsafe {
+            s.BeginFigure(v2(first.0, first.1), D2D1_FIGURE_BEGIN_FILLED);
+            rest.iter().for_each(|p| s.AddLine(v2(p.0, p.1)));
+            s.EndFigure(D2D1_FIGURE_END_CLOSED);
+        }) else { return };
+        unsafe {
+            self.dc.FillGeometry(&g, &b, None);
+            self.dc.DrawGeometry(&g, &b, soft, &self.gfx.shared.round);
         }
     }
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
@@ -390,6 +460,54 @@ impl<'a> Painter<'a> {
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
+    /// The outline of an icon at a size of 64, and the box round its ink.
+    fn outline(&self, glyph: char) -> Option<(ID2D1PathGeometry1, Rect)> {
+        let sh = &self.gfx.shared;
+        if let Some(known) = sh.shapes.borrow().get(&glyph) {
+            return known.clone();
+        }
+        let made = unsafe {
+            (|| -> Result<(ID2D1PathGeometry1, Rect)> {
+                let (mut all, mut at, mut ok) = (None, 0, BOOL(0));
+                sh.dwrite.GetSystemFontCollection(&mut all, false)?;
+                let all: IDWriteFontCollection = all.ok_or(Error::empty())?;
+                all.FindFamilyName(&HSTRING::from(if sh.has_family(ICONS) { ICONS } else { ICONS_FALLBACK }), &mut at, &mut ok)?;
+                let face = all.GetFontFamily(at)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?.CreateFontFace()?;
+                let mut index = 0u16;
+                face.GetGlyphIndices(&(glyph as u32), 1, &mut index)?;
+                if index == 0 {
+                    return Err(Error::empty());
+                }
+                let g = self.gfx.factory.CreatePathGeometry()?;
+                let s = g.Open()?;
+                face.GetGlyphRunOutline(64.0, &index, None, None, 1, false, false, &s)?;
+                s.Close()?;
+                let b = g.GetBounds(None)?;
+                Ok((g, rect(b.left, b.top, b.right - b.left, b.bottom - b.top)))
+            })()
+            .ok()
+        };
+        sh.shapes.borrow_mut().insert(glyph, made.clone());
+        made
+    }
+    /// An icon whose ink is exactly in the middle of `a`, wherever that is between the pixels. Letters are put on whole
+    /// pixels, and icons do not sit in the middle of their letter, which shows inside of a round highlight.
+    pub fn icon_mid(&self, glyph: char, a: Rect, size: f32, col: Color) {
+        let Some((g, ink)) = self.outline(glyph).filter(|(_, i)| i.w > 0.0 && i.h > 0.0) else { return self.icon(glyph, a, size, col) };
+        if !self.sees(a) {
+            return;
+        }
+        let Some(b) = self.brush(col) else { return };
+        let k = size / 64.0;
+        unsafe {
+            let mut was = Matrix3x2::default();
+            self.dc.GetTransform(&mut was);
+            let to = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - ink.cx() * k, M32: a.cy() - ink.cy() * k };
+            self.dc.SetTransform(&(to * was));
+            self.dc.FillGeometry(&g, &b, None);
+            self.dc.SetTransform(&was);
+        }
+    }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {
         let gen = self.gfx.generation();
         if let Some((g, x)) = b.gpu.borrow().as_ref() {
@@ -397,10 +515,10 @@ impl<'a> Painter<'a> {
                 return Some(x.clone());
             }
         }
-        let made = unsafe {
+        let made = b.with(|bgra| unsafe {
             self.dc.CreateBitmap(
                 D2D_SIZE_U { width: b.w, height: b.h },
-                Some(b.bgra.as_ptr() as _),
+                Some(bgra.as_ptr() as _),
                 b.w * 4,
                 &D2D1_BITMAP_PROPERTIES1 {
                     pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -409,7 +527,7 @@ impl<'a> Painter<'a> {
                     ..Default::default()
                 },
             )
-        }
+        })?
         .ok()?;
         *b.gpu.borrow_mut() = Some((gen, made.clone()));
         Some(made)
@@ -466,7 +584,7 @@ impl<'a> Painter<'a> {
     }
     /// Black pixels of a rounded, blurred box: the shadow texture.
     pub(crate) fn raw(&self, w: u32, h: u32, bgra: &[u8]) {
-        let b = Bitmap { w, h, bgra: bgra.to_vec(), gpu: RefCell::new(None) };
+        let b = Bitmap { w, h, data: RefCell::new(Data::Plain(bgra.to_vec())), gpu: RefCell::new(None) };
         if let Some(img) = self.upload(&b) {
             unsafe { self.dc.DrawBitmap(&img, Some(&r(rect(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale))), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) }
         }
@@ -478,5 +596,17 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod packing {
+    #[test]
+    fn packed_pictures_are_the_same_again() {
+        let bgra: Vec<u8> = (0..64 * 64 * 4).map(|i: u32| if i % 1024 < 600 { 0 } else { (i * 7 % 251) as u8 }).collect();
+        let b = super::Bitmap::new(64, 64, bgra.clone());
+        b.pack();
+        assert!(matches!(&*b.data.borrow(), super::Data::Packed(p) if p.len() < bgra.len() / 2));
+        assert_eq!(b.with(|p| p == bgra), Some(true));
     }
 }

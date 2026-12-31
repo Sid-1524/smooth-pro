@@ -204,12 +204,21 @@ fn external(m: isize, set: Option<f32>) -> Option<f32> {
         for p in &v {
             let h = p.hPhysicalMonitor;
             let (mut lo, mut now, mut hi) = (0, 0, 0);
-            if GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo {
-                out = Some((now.saturating_sub(lo)) as f32 / (hi - lo) as f32);
-                if let Some(x) = set {
-                    SetMonitorBrightness(h, lo + ((hi - lo) as f32 * x).round() as u32);
-                    out = set;
+            let high_level = GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) != 0 && hi > lo;
+            // Some monitors implement luminance over DDC/CI but do not expose the convenience API.
+            const LUMINANCE: u8 = 0x10;
+            if !high_level {
+                lo = 0;
+                if GetVCPFeatureAndVCPFeatureReply(h, LUMINANCE, None, &mut now, Some(&mut hi)) == 0 || hi == 0 {
+                    continue;
                 }
+            }
+            if let Some(level) = set {
+                let value = lo + ((hi - lo) as f32 * level).round() as u32;
+                let changed = if high_level { SetMonitorBrightness(h, value) } else { SetVCPFeature(h, LUMINANCE, value) };
+                if changed != 0 { out = Some(level); }
+            } else {
+                out = Some((now.saturating_sub(lo).min(hi - lo)) as f32 / (hi - lo) as f32);
             }
         }
         let _ = DestroyPhysicalMonitors(&v);
@@ -363,7 +372,28 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
     crate::util::thread("brightness", move || {
         let mut screens: Vec<Screen> = vec![];
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
-        while let Ok(first) = rx.recv() {
+        let mut internal = None;
+        loop {
+            let first = if screens.is_empty() {
+                let Ok(c) = rx.recv() else { break };
+                c
+            } else {
+                let interval = if crate::util::idle_seconds() > 45 { 3500 } else { 1500 };
+                match rx.recv_timeout(std::time::Duration::from_millis(interval)) {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(_) => {
+                        let mut changed = false;
+                        for s in &mut screens {
+                            if let Some(v) = level(s.monitor, internal, None) {
+                                if (v - s.level).abs() >= 0.009 { s.level = v; changed = true; }
+                            }
+                        }
+                        if changed { post(screens.clone()); }
+                        continue;
+                    }
+                }
+            };
             // A dragged slider sends many values; only the last one for each screen matters.
             let (mut look, mut set) = (false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
@@ -386,6 +416,7 @@ pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
             if look {
                 let all = crate::util::monitors();
                 let mine = own(&all);
+                internal = mine;
                 screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();
                 post(screens.clone());
             }

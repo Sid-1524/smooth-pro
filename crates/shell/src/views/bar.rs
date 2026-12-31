@@ -105,11 +105,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
+        // A pill does not turn grey under the pointer.
+        s.glow = None;
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -128,11 +129,6 @@ fn detail(st: &State, i: Island) -> String {
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
-        Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
-            let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
-            what + &all.join(", ")
-        }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         Island::Notifications => {
             if st.notes.is_empty() {
@@ -142,6 +138,19 @@ fn detail(st: &State, i: Island) -> String {
             }
         }
         _ => String::new(),
+    }
+}
+
+/// All that the pill of a slow number shows: while this stays the same, there is nothing to paint.
+/// `None` for the rest, which move all the time or have more to show than a number.
+pub fn figures(st: &State, i: Island) -> Option<(String, i32)> {
+    // Finer than one pixel of the ring.
+    let part = |a: u64, b: u64| if b > 0 { (a as f64 / b as f64 * 200.0).round() as i32 } else { 0 };
+    let s = &st.stats;
+    match i {
+        Island::Memory => Some((format!("{} {} {}", percent(s.mem_used as f32 / s.mem_total.max(1) as f32), bytes(s.mem_used), bytes(s.mem_total)), part(s.mem_used, s.mem_total))),
+        Island::Disk if st.cfg.bar.disk == DiskShows::Free => s.disks.first().map(|d| (format!("{} {}", d.letter, bytes(d.free)), part(d.free, d.total))),
+        _ => None,
     }
 }
 
@@ -157,7 +166,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
+                        To::Update => Act::Open(What::Settings(Page::About)),
                         To::Home => Act::Open(What::Home),
                     },
                 )
@@ -181,7 +190,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     match &t.to {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
+                        To::Update => Act::Open(What::Settings(Page::About)),
                         To::Home => Act::Open(What::Home),
                     },
                 ))
@@ -201,12 +210,6 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
-/// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
-    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
-    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
-}
-
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
@@ -217,22 +220,6 @@ pub fn load_color(c: &Palette, v: f32) -> Color {
         c.warn
     } else {
         c.accent
-    }
-}
-/// The empty part next to it. That is all there is to see of a limit with nothing left, so it has to say so.
-pub fn load_track(c: &Palette, v: f32) -> Color {
-    if v > 0.8 {
-        load_color(c, v).alpha(0.3)
-    } else {
-        c.track
-    }
-}
-/// How far a limit is used, in words.
-pub fn limit(ai: &Ai, used: f32) -> String {
-    let p = percent(ai.shown(used / 100.0));
-    match ai.count {
-        Count::Left => tr("{} left").replace("{}", &p),
-        Count::Used => p,
     }
 }
 pub fn speed(v: f64) -> String {
@@ -296,22 +283,44 @@ fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
 
-fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
-    let pins: Vec<_> = pinned_tray(st).collect();
-    if pins.is_empty() {
-        return;
+/// The pinned icons, and how many of them have room on the bar.
+fn room_for_tray(st: &State, ctx: Ctx) -> (Vec<usize>, usize) {
+    let mut pins: Vec<_> = pinned_tray(st).collect();
+    if st.cfg.bar.all_tray_icons {
+        let pinned = pins.clone();
+        pins.extend(st.tray.iter().enumerate().filter_map(|(i, icon)| {
+            (icon.image.is_some() && !icon.of_windows() && !pinned.contains(&i)).then_some(i)
+        }));
     }
     let slots = ((ctx.w * 0.18 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
+    (pins, visible)
+}
+/// The icons that are to be seen on the bar itself.
+pub(super) fn tray_on_bar(st: &State, ctx: Ctx) -> Vec<usize> {
+    if !st.cfg.bar.order.contains(&Island::Tray) {
+        return vec![];
+    }
+    let (mut pins, visible) = room_for_tray(st, ctx);
+    pins.truncate(visible);
+    pins
+}
+
+fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
+    let (pins, visible) = room_for_tray(st, ctx);
+    if pins.is_empty() {
+        return;
+    }
     f.gap(5.0);
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(28.0, 28.0)));
     }
     if visible < pins.len() {
         f.add(36.0, |ui, r| {
             let q = r.center(36.0, 32.0);
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
-            ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+            let s = ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
+            s.alt = Act::Open(What::Menu(Menu::Bar));
         });
     }
     f.gap(5.0);
@@ -326,7 +335,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(4.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
@@ -413,7 +422,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(4.0);
             return;
         }
         _ => {}
@@ -598,6 +607,27 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
+fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+    let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
+    st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+}
+
+pub fn load_track(c: &Palette, v: f32) -> Color {
+    if v > 0.8 {
+        load_color(c, v).alpha(0.3)
+    } else {
+        c.track
+    }
+}
+
+pub fn limit(ai: &Ai, used: f32) -> String {
+    let p = percent(ai.shown(used / 100.0));
+    match ai.count {
+        Count::Left => tr("{} left").replace("{}", &p),
+        Count::Used => p,
+    }
+}
+
 pub fn utc(_: &State) -> i64 {
     smooth_platform::util::now()
 }
@@ -657,6 +687,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let s = ui.spot(r.center(slot - 4.0, fh - 6.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            s.glow = None;
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
@@ -801,7 +832,7 @@ fn pill(f: &mut Flow, st: &State) {
     match st.pill() {
         Pill::Idle => {
             f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy() + 1.0, 3.5, c.accent));
             f.gap(9.0);
             f.text(&greeting(st), 13.5, 600, c.text);
             f.gap(20.0);
@@ -928,11 +959,18 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
+            let v = st.brightness_hint.unwrap_or(if st.sound.muted { 0.0 } else { st.sound.volume });
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            f.icon(if st.brightness_hint.is_some() { g::SUN } else { volume_glyph(st) }, 16.0, c.text);
             f.gap(12.0);
             f.add(130.0, |ui, r| {
+                if st.brightness_hint.is_none() {
+                    let hit = r.center(r.w, 26.0);
+                    let spot = ui.spot(hit, tr("Volume"), 8.0, Act::Slide(Slide::Volume));
+                    spot.glow = None;
+                    spot.role = Role::Slider;
+                    spot.value = v;
+                }
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
                 ui.p.fill(b, 3.0, c.track);
                 ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
