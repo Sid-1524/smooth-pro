@@ -1678,11 +1678,14 @@ impl App {
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
-        // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
-        if keys::VOLUME.load(Relaxed) && !self.game {
+        // Whoever leaves the volume keys to Windows wants its bubble.
+        if keys::VOLUME.load(Relaxed) {
             wins::hide_bubble(self.bubble.0);
             self.volume_shown();
         }
+    }
+    fn take_volume_keys(&self) {
+        keys::VOLUME.store(capture_volume_keys(self.run.trial, self.st.general().media_keys), Relaxed);
     }
     fn take_keys(&self) {
         let g = &self.st.general();
@@ -1698,7 +1701,7 @@ impl App {
         keys::WORKSPACE_KEYS.store(on && self.st.permanent.active, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
+        self.take_volume_keys();
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
@@ -1716,7 +1719,7 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || win_only || alt_tab || on && (self.st.permanent.active || win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
+        if snip || win_only || alt_tab || keys::VOLUME.load(Relaxed) || on && (self.st.permanent.active || win || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1937,6 +1940,8 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        // A desktop-composed window cannot safely appear over an exclusive Direct3D game.
+        let exclusive_game = (self.game || !self.covered.is_empty()) && wins::game_running();
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.off() || self.covered.contains(&id) || self.game && self.covered.is_empty();
@@ -1964,7 +1969,7 @@ impl App {
                 revealed: !full && self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: !guarded && (pointed || shot || self.news(full)),
+                news: if full && exclusive_game { false } else if guarded { self.hardware_news() } else { pointed || shot || self.news(full) },
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1983,7 +1988,11 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || st.layout_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        self.hardware_news() || st.layout_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+    }
+    fn hardware_news(&self) -> bool {
+        let now = Instant::now();
+        [self.st.volume_until, self.st.brightness_until].into_iter().flatten().any(|until| until > now)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2911,6 +2920,11 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
+/// Smooth handles volume in games too, unless running in trial mode or disabled by the user.
+fn capture_volume_keys(trial: bool, enabled: bool) -> bool {
+    enabled && !trial
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -2964,6 +2978,13 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_keys_are_enabled_including_while_a_game_is_open() {
+        assert!(capture_volume_keys(false, true));
+        assert!(!capture_volume_keys(false, false));
+        assert!(!capture_volume_keys(true, true));
+    }
 
     #[test]
     fn a_player_goes_with_its_window() {

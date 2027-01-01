@@ -982,6 +982,15 @@ mod tests {
         assert!(run(&mut Machine::default(), &on, &keys).iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn game_mode_can_handle_volume_without_taking_other_shortcuts() {
+        let on = On { win_only: true, win: false, alt_tab: false, volume: true, clips: false, layout: false, alt_shift: false, files: false, tasks: false, find: false, notes: false, switching: false, workspaces: false, deaf: false };
+        let got = run(&mut Machine::default(), &on, &[(VK_VOLUME_UP.0, true), (VK_VOLUME_UP.0, false)]);
+        assert_eq!(got[0].key, Some(Key::VolumeUp));
+        assert!(got[0].swallow && got[1].swallow);
+        let other = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_E.0, true), (VK_E.0, false), (LWIN, false)]);
+        assert!(other.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
     fn when_windows_takes_no_keys_from_us() {
         for on in [On { deaf: true, ..ALL }, On { deaf: true, win_only: true, win: false, clips: false, notes: false, ..ALL }] {
             // On its own: Windows hears nothing of it, so it cannot open its Start either.

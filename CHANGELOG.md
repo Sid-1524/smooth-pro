@@ -1,9 +1,11 @@
 # Changes
 
-## 1.0.10
+## 1.1.0
 
 - Suppress recognized Windows notification banners during games as well as normal use.
 - Retry banner detection briefly as Windows finishes laying out a notification.
+- Let Smooth handle volume keys during games and display non-activating volume and brightness feedback where full-screen composition permits.
+- Rewrite the README to describe this fork's features, setup, gestures, and credits.
 
 ## 1.0.9
 
