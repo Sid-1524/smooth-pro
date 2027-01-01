@@ -1704,7 +1704,7 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         self.layout_keys();
         keys::NOTES.store(on && self.st.cfg.reads_notifications(), Relaxed);
-        wins::HIDE_TOASTS.store(!self.game && self.st.cfg.alerts.in_pill && self.st.cfg.reads_notifications(), Relaxed);
+        wins::HIDE_TOASTS.store(self.st.cfg.alerts.in_pill && self.st.cfg.reads_notifications(), Relaxed);
         keys::FILES.store(on && g.own_files, Relaxed);
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);

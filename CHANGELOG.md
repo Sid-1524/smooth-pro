@@ -1,5 +1,10 @@
 # Changes
 
+## 1.0.10
+
+- Suppress recognized Windows notification banners during games as well as normal use.
+- Retry banner detection briefly as Windows finishes laying out a notification.
+
 ## 1.0.9
 
 - Improve the file manager's folder navigation, full-row folder opening, sidebar, and right-hand file previews.

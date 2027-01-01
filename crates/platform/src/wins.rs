@@ -772,12 +772,16 @@ pub enum Change {
 /// Hide native Windows toast notification banners while Smooth shows them on the bar.
 pub static HIDE_TOASTS: AtomicBool = AtomicBool::new(false);
 
-fn is_toast_popup(cls: &str, exe: &str, title: &str, ex_style: u32, r: RECT, screen: RECT) -> bool {
+fn is_toast_host(cls: &str, exe: &str) -> bool {
     if cls != "Windows.UI.Core.CoreWindow" {
         return false;
     }
     let stem = file_stem(exe);
-    if !stem.eq_ignore_ascii_case("ShellExperienceHost") && !stem.eq_ignore_ascii_case("ShellHost") {
+    stem.eq_ignore_ascii_case("ShellExperienceHost") || stem.eq_ignore_ascii_case("ShellHost")
+}
+
+fn is_toast_popup(cls: &str, exe: &str, title: &str, ex_style: u32, r: RECT, screen: RECT) -> bool {
+    if !is_toast_host(cls, exe) {
         return false;
     }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -814,6 +818,9 @@ thread_local! {
     static FOLLOWED: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    // Windows can show the shell's notification window before its final size and styles are set.
+    static TOAST_PENDING: RefCell<HashMap<isize, Instant>> = RefCell::new(HashMap::new());
+    static TOAST_TIMER: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
@@ -838,20 +845,14 @@ pub fn watch(post: Post<Change>) {
                 Change::Moved
             }
             EVENT_OBJECT_UNCLOAKED => {
-                if HIDE_TOASTS.load(Relaxed) && class(h) == "Windows.UI.Core.CoreWindow" && is_toast_window(h) {
-                    let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
-                    return;
-                }
+                if toast_candidate(h) { return; }
                 Change::List
             }
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
-                    "Windows.UI.Core.CoreWindow" if HIDE_TOASTS.load(Relaxed) && is_toast_window(h) => {
-                        let _ = unsafe { ShowWindowAsync(h, SW_HIDE) };
-                        return;
-                    }
+                    "Windows.UI.Core.CoreWindow" if toast_candidate(h) => return,
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
@@ -872,6 +873,34 @@ pub fn watch(post: Post<Change>) {
                 p(what)
             }
         });
+    }
+    // Retry briefly as a toast animates in; do not hide other shell flyouts while they settle.
+    fn toast_candidate(h: HWND) -> bool {
+        if !HIDE_TOASTS.load(Relaxed) || class(h) != "Windows.UI.Core.CoreWindow" {
+            return false;
+        }
+        let exe = process_path(pid(h)).unwrap_or_default();
+        if !is_toast_host("Windows.UI.Core.CoreWindow", &exe) { return false; }
+        if is_toast_window(h) { let _ = unsafe { ShowWindowAsync(h, SW_HIDE) }; }
+        TOAST_PENDING.with_borrow_mut(|p| { p.insert(id(h), Instant::now() + Duration::from_secs(2)); });
+        if TOAST_TIMER.get() == 0 {
+            TOAST_TIMER.set(unsafe { SetTimer(None, 0, 100, None) });
+        }
+        true
+    }
+    fn retry_toasts() {
+        let now = Instant::now();
+        TOAST_PENDING.with_borrow_mut(|pending| pending.retain(|window, until| {
+            if now >= *until || !HIDE_TOASTS.load(Relaxed) { return false; }
+            let h = hwnd(*window);
+            if !unsafe { IsWindow(Some(h)).as_bool() } { return false; }
+            if is_toast_window(h) { let _ = unsafe { ShowWindowAsync(h, SW_HIDE) }; }
+            true
+        }));
+        if TOAST_PENDING.with_borrow(|p| p.is_empty()) {
+            let timer = TOAST_TIMER.take();
+            if timer != 0 { let _ = unsafe { KillTimer(None, timer) }; }
+        }
     }
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {
@@ -902,6 +931,7 @@ pub fn watch(post: Post<Change>) {
         follow(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_TIMER && m.wParam.0 == TOAST_TIMER.get() { retry_toasts(); continue; }
             DispatchMessageW(&m);
         }
     });
