@@ -528,6 +528,33 @@ pub fn is_shell(pid: u32) -> bool {
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
 }
+/// End a sampled process only if its executable and creation time still identify the same instance.
+pub fn end_sampled_task(instance: crate::stats::ProcessInstance, expected_exe: &str) -> bool {
+    if is_shell(instance.pid) || instance.pid == unsafe { GetCurrentProcessId() } || !can_end_sampled_group(expected_exe) {
+        return false;
+    }
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, instance.pid) else { return false };
+        let (mut created, mut exited, mut kernel, mut user) = Default::default();
+        let times = GetProcessTimes(p, &mut created, &mut exited, &mut kernel, &mut user).is_ok();
+        let stamp = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let same_exe = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok()
+            && String::from_utf16_lossy(&buf[..len as usize]).eq_ignore_ascii_case(expected_exe);
+        let mut critical = BOOL(0);
+        let safe = IsProcessCritical(p, &mut critical).is_ok() && !critical.as_bool();
+        let ended = times && stamp != 0 && stamp == instance.created && same_exe && safe && TerminateProcess(p, 1).is_ok();
+        let _ = CloseHandle(p);
+        ended
+    }
+}
+/// Do not offer to end the desktop shell or the running Smooth executable from a resource panel.
+pub fn can_end_sampled_group(exe: &str) -> bool {
+    static OWN: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    !exe.is_empty() && !["smooth-shell", "explorer"].iter().any(|name| file_stem(exe).eq_ignore_ascii_case(name))
+        && !OWN.get_or_init(|| std::env::current_exe().ok()).as_ref().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(exe))
+}
 pub fn end(pid: u32) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };
@@ -966,6 +993,31 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_task_rejects_a_stale_identity_and_ends_the_matching_child() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Child, Command, Stdio};
+        struct TestChild(Child);
+        impl Drop for TestChild { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+        let command = std::env::var_os("ComSpec").expect("Windows command processor");
+        let mut child = TestChild(Command::new(command).args(["/C", "ping -n 20 127.0.0.1 >nul"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap());
+        let pid = child.0.id();
+        let exe = process_path(pid).expect("test process path");
+        let stamp = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).unwrap();
+            let (mut created, mut exit, mut kernel, mut user) = Default::default();
+            GetProcessTimes(h, &mut created, &mut exit, &mut kernel, &mut user).unwrap();
+            CloseHandle(h).unwrap();
+            (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime)
+        };
+        assert!(!end_sampled_task(crate::stats::ProcessInstance { pid, created: stamp + 1 }, &exe));
+        assert!(!end_sampled_task(crate::stats::ProcessInstance { pid, created: stamp }, r"C:\not-the-test-process.exe"));
+        assert!(child.0.try_wait().unwrap().is_none());
+        assert!(end_sampled_task(crate::stats::ProcessInstance { pid, created: stamp }, &exe));
+        assert!(child.0.wait().is_ok());
+    }
 
     #[test]
     fn empty_settings_frame_is_not_an_open_settings_app() {

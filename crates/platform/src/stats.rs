@@ -45,7 +45,12 @@ pub struct Process {
     pub exe: String,
     pub cpu: f32,
     pub memory: u64,
+    /// The sampled instances making up this program's totals.
+    pub instances: Vec<ProcessInstance>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessInstance { pub pid: u32, pub created: u64 }
 
 #[derive(Default)]
 pub struct Sampler {
@@ -191,7 +196,7 @@ impl Sampler {
     /// The `n` programs that take the most memory and the `n` that work the hardest, processes of one
     /// program added together. In no order.
     pub fn top(&mut self, n: usize) -> Vec<Process> {
-        let mut by_exe: HashMap<String, (f32, u64)> = HashMap::new();
+        let mut by_exe: HashMap<String, (f32, u64, Vec<ProcessInstance>)> = HashMap::new();
         let mut seen = HashMap::with_capacity(self.per_process.len());
         let (_, total) = cpu_times();
         let dt = total.saturating_sub(self.process_total).max(1);
@@ -214,9 +219,10 @@ impl Sampler {
                     let cpu = process_cpu(self.per_process.get(&pid).copied(), created, used, dt);
                     seen.insert(pid, (created, used));
                     if !exe.is_empty() {
-                        let entry = by_exe.entry(exe).or_insert((0.0, 0));
+                        let entry = by_exe.entry(exe).or_insert_with(|| (0.0, 0, Vec::new()));
                         entry.0 += cpu;
                         entry.1 += c.PrivateUsage as u64;
+                        if created != 0 { entry.2.push(ProcessInstance { pid, created }); }
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
@@ -225,7 +231,7 @@ impl Sampler {
         }
         self.per_process = seen;
         self.process_total = total;
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory, instances))| Process { exe, cpu, memory, instances }).collect();
         out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         let mut rest = out.split_off(n.min(out.len()));
         // Whoever is in both lists is already in the first.
@@ -347,6 +353,15 @@ mod tests {
         assert!(first.windows(2).all(|w| w[0].memory >= w[1].memory));
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(s.top(6).len() >= 6);
+    }
+    #[test]
+    fn sampled_programs_keep_the_process_identities_behind_their_totals() {
+        let pid = std::process::id();
+        let mut sampler = Sampler::default();
+        let programs = sampler.top(4096);
+        let mine = programs.iter().find(|p| p.instances.iter().any(|instance| instance.pid == pid)).expect("current process is included");
+        assert!(mine.instances.iter().any(|instance| instance.pid == pid && instance.created != 0));
+        assert!(!mine.exe.is_empty());
     }
     #[test]
     fn activity_is_the_time_not_idle() {

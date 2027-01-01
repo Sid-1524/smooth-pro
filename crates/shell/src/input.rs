@@ -129,10 +129,6 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
         self.last = pos;
-        if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
-            // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
-            self.forget_hover();
-        }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
@@ -338,15 +334,6 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher only after the cursor has moved.
-        if let (Some(What::Switcher), Some(Act::Window(w) | Act::CloseWindow(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if self.switch_cursor.is_none() {
-                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
-                    self.st.selected = i;
-                    self.dirty |= topic::VIEW;
-                }
-            }
-        }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
@@ -1906,9 +1893,8 @@ impl App {
         });
     }
     fn choose(&mut self, by: isize) {
-        let n = self.st.switch.len();
-        if n > 0 {
-            self.st.selected = (self.st.selected as isize + by).rem_euclid(n as isize) as usize;
+        if let Some(selected) = switch_step(self.st.selected, self.st.switch.len(), by) {
+            self.st.selected = selected;
             self.dirty |= topic::VIEW;
         }
     }
@@ -2209,6 +2195,10 @@ fn window_target(act: &Act) -> Option<isize> {
     }
 }
 
+fn switch_step(selected: usize, count: usize, by: isize) -> Option<usize> {
+    (count > 0).then(|| (selected as isize + by).rem_euclid(count as isize) as usize)
+}
+
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
@@ -2231,20 +2221,18 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
-fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
-    match *origin {
-        Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
-        Some(_) => {
-            *origin = None;
-            true
-        }
-        None => true,
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switcher_tab_steps_forward_and_back_and_wraps() {
+        assert_eq!(switch_step(0, 3, 1), Some(1));
+        assert_eq!(switch_step(2, 3, 1), Some(0));
+        assert_eq!(switch_step(0, 3, -1), Some(2));
+        assert_eq!(switch_step(0, 0, 1), None);
+    }
 
     #[test]
     fn leaving_an_island_lowers_it_even_when_hover_is_cleared() {
@@ -2289,14 +2277,4 @@ mod tests {
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
     }
 
-    #[test]
-    fn switcher_ignores_still_cursor_until_it_moves() {
-        let mut origin = Some((500, 300));
-        assert!(!pointer_moved(&mut origin, (500, 300)));
-        assert!(!pointer_moved(&mut origin, (504, 297)));
-        assert_eq!(origin, Some((500, 300)));
-        assert!(pointer_moved(&mut origin, (505, 300)));
-        assert_eq!(origin, None);
-        assert!(pointer_moved(&mut origin, (500, 300)));
-    }
 }

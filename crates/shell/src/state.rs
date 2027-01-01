@@ -228,6 +228,7 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    EndResourceProcesses(String, Vec<os::stats::ProcessInstance>),
     Window(isize),
     ShowDesktop,
     SelectDesktop(usize),

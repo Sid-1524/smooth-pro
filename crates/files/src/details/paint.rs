@@ -70,6 +70,16 @@ pub(super) unsafe fn paint(h: HWND) {
     let gw = if grip > 0.05 { sc(2).max(2) } else { 1 };
     ui::fill(dc, RECT { left: 0, top: 0, right: gw, bottom: cr.bottom }, ui::mix(pal().line, pal().accent, grip), 0);
 
+    // A document viewer owns the pane: drawing the usual icon and fields behind it makes them
+    // protrude above or through the preview. Unsupported files keep the normal details layout.
+    if document_is_visible() {
+        MAX_SCROLL.set(0);
+        FRAME.with(|f| f.show(wdc, &cr));
+        ui::frame_end(h);
+        EndPaint(h, &ps);
+        return;
+    }
+
     let info = snapshot();
     let mut geo = geo_for(h, cr, &info);
     // pictures and .ico files fill a wide preview area: its width follows the pane in 32 DIP steps, its height is

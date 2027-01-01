@@ -217,8 +217,6 @@ pub struct App {
     /// Where the last event had it, on the desktop.
     pub last: (i32, i32),
     pub(crate) drag_target: Option<DragTarget>,
-    /// Cursor position when the switcher opened; hover selection waits until it moves.
-    pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub repeat: Option<(i64, u32)>,
@@ -374,7 +372,6 @@ impl App {
             pointer: None,
             last: (0, 0),
             drag_target: None,
-            switch_cursor: None,
             key_used: false,
             turned: 0,
             repeat: None,
@@ -1640,7 +1637,7 @@ impl App {
         self.start_over();
     }
     pub fn start_over(&mut self) {
-        (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
+        (self.shown, self.hover, self.pointer, self.focus) = (Shown::default(), None, None, None);
         self.grab = crate::input::Grab::None;
         self.gfx.recover();
         if self.build().is_ok() {
@@ -2109,9 +2106,6 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
-        if fresh {
-            self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
-        }
         if fresh || was {
             self.prepare(&what);
         }
@@ -2129,7 +2123,6 @@ impl App {
                 }
                 if switcher && wins::foreground() == h {
                     win::release_cursor();
-                    self.switch_cursor = Some(self.pointer());
                 }
             }
         }
@@ -2275,7 +2268,6 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
-        self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
@@ -2435,7 +2427,7 @@ impl App {
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n =
-            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), progress: None, at: util::now(), face: None, picture: None, actions: vec![], link: None };
+            notify::Note { id: 0, app: smooth_core::DISPLAY_APP.into(), aumid: String::new(), title: title.into(), body: body.into(), progress: None, at: util::now(), face: None, picture: None, actions: vec![], link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;

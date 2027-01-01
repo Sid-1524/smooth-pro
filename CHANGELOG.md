@@ -1,5 +1,13 @@
 # Changes
 
+## 1.2.0
+
+- Rename this fork to Smooth Meridian in its settings, welcome screen, executable metadata, and documentation.
+- Keep existing Smooth Desktop identifiers, settings and updater compatibility.
+- Give document previews the full preview pane instead of drawing the file icon behind the document.
+- End the selected program's sampled processes directly from the memory and processor panels.
+- Keep the Alt+Tab selection on the keyboard-selected window until a window is clicked or Tab is pressed again.
+
 ## 1.1.0
 
 - Suppress recognized Windows notification banners during games as well as normal use.

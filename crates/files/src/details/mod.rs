@@ -91,8 +91,12 @@ fn document_rect(h: HWND) -> smooth_shapes::geom::Rect {
     let mut cr: RECT = unsafe { std::mem::zeroed() };
     unsafe { GetClientRect(h, &mut cr); }
     let left = sc(GRIP_DIP + 6);
-    let top = sc(54);
+    let top = sc(8);
     smooth_shapes::geom::rect(left as f32, top as f32, (cr.right - left - sc(8)).max(1) as f32, (cr.bottom - top - sc(8)).max(1) as f32)
+}
+
+fn document_is_visible() -> bool {
+    DOCUMENT.with_borrow(|d| d.as_ref().is_some_and(|(_, doc)| !matches!(doc, Document::Unavailable)))
 }
 
 fn resize_document(h: HWND) {
@@ -124,6 +128,7 @@ fn sync_document(h: HWND) {
         }.unwrap_or(Document::Unavailable);
         DOCUMENT.with_borrow_mut(|d| *d = Some((path, doc)));
     }
+    unsafe { InvalidateRect(h, ptr::null(), 0); }
 }
 
 fn marker() -> PathBuf { place_file().with_file_name("details-pane") }
@@ -325,3 +330,20 @@ mod paint;
 mod snapshot;
 mod window;
 pub(super) use window::proc;
+
+#[cfg(test)]
+#[test]
+fn document_preview_fills_pane_without_leaving_an_icon_strip() {
+    unsafe {
+        let class = w("STATIC");
+        let h = CreateWindowExW(0, class.as_ptr(), ptr::null(), WS_POPUP, 0, 0, 320, 400, ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null());
+        assert!(!h.is_null());
+        let mut client: RECT = std::mem::zeroed();
+        GetClientRect(h, &mut client);
+        let r = document_rect(h);
+        assert_eq!(r.y, sc(8) as f32);
+        assert_eq!(r.bottom(), (client.bottom - sc(8)) as f32);
+        assert_eq!(r.right(), (client.right - sc(8)) as f32);
+        DestroyWindow(h);
+    }
+}

@@ -298,6 +298,11 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::EndResourceProcesses(exe, instances) => {
+                let failed = instances.into_iter().filter(|p| !wins::end_sampled_task(*p, &exe)).count();
+                if failed > 0 { self.say(tr("Windows did not allow it"), &self.st.app_name(&exe)); }
+                self.after(Tick::Stats, 100);
+            }
             Act::Window(h) => {
                 self.peek(None);
                 self.close(false);

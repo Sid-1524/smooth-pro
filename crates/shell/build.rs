@@ -4,9 +4,9 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth-desktop.ico")
         .set_manifest_file("res/smooth-desktop.manifest")
-        .set("ProductName", "Smooth Desktop")
-        .set("FileDescription", "Smooth Desktop")
-        .set("CompanyName", "Smooth Desktop")
+        .set("ProductName", "Smooth Meridian")
+        .set("FileDescription", "Smooth Meridian")
+        .set("CompanyName", "Smooth contributors")
         .set("OriginalFilename", "smooth-desktop.exe")
         .set("InternalName", "smooth-desktop")
         .set("LegalCopyright", "Smooth contributors, GPL-3.0. Files and Task Manager: (c) 2026 Lemxy, MIT or Apache-2.0");

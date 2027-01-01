@@ -307,6 +307,10 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
         let mut r = a.cut_top(38.0);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
+        if !p.instances.is_empty() && smooth_platform::wins::can_end_sampled_group(&p.exe) {
+            let label = format!("{}: {} ({} processes)", tr("End task"), st.app_name(&p.exe), p.instances.len());
+            ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, &label, Act::EndResourceProcesses(p.exe.clone(), p.instances.clone())).tip = Some(label.clone());
+        }
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
         ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }

@@ -130,7 +130,7 @@ fn place(exe: &Path, bytes: &[u8], r: &Release) -> Result<(), String> {
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:")))?;
+    write().map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:").replace("Smooth Desktop", smooth_core::DISPLAY_APP)))?;
     if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
@@ -164,7 +164,7 @@ fn exchange(exe: &Path, r: &Release) -> Result<(), String> {
     make_room(exe);
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|()| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:")))
+    swapped.map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:").replace("Smooth Desktop", smooth_core::DISPLAY_APP)))
 }
 /// The name of the one before must be free.
 fn make_room(exe: &Path) {

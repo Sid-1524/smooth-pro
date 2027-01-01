@@ -293,8 +293,8 @@ fn back(why: Why) {
         std::thread::sleep(Duration::from_millis(100));
     }
     smooth_core::i18n::set_language(util::system_look().language);
-    let text = tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. Permanent mode is off.");
-    let _ = unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::APP), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    let text = tr("Smooth Desktop did not work as the desktop of Windows, so Windows Explorer is back. Permanent mode is off.").replace("Smooth Desktop", smooth_core::DISPLAY_APP);
+    let _ = unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::DISPLAY_APP), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
 }
 
 /// Is this the copy that Windows starts as its shell?

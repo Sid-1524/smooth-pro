@@ -107,7 +107,7 @@ pub fn send_to_phone(h: HWND, paths: &[PathBuf]) {
                     let message = match detail { Some(s) => format!("Windows couldn't send the file to your phone.\n\n{s}"), None => "Windows couldn't send the file to your phone. Check Phone Link and try again.".into() };
                     unsafe {
                         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
-                        MessageBoxW(owner as HWND, w(&message).as_ptr(), w("Smooth Desktop").as_ptr(), MB_OK | MB_ICONWARNING);
+                        MessageBoxW(owner as HWND, w(&message).as_ptr(), w("Smooth Meridian").as_ptr(), MB_OK | MB_ICONWARNING);
                     }
                 }
             });

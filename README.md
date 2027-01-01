@@ -1,8 +1,8 @@
-# Smooth Pro
+# Smooth Meridian
 
-Smooth Pro is a Windows 11 desktop shell that combines the Smooth bar and panels with a file manager, task manager, desktop, and touchpad controls. This fork integrates [Smooth Pro](https://github.com/MMETehrani/smooth-pro) with [Smooth Desktop](https://github.com/laroping/smooth-desktop), and adds the changes described below.
+Smooth Meridian is a Windows 11 desktop shell that combines the Smooth bar and panels with a file manager, task manager, desktop, and touchpad controls. This fork integrates [Smooth Pro](https://github.com/MMETehrani/smooth-pro) with [Smooth Desktop](https://github.com/laroping/smooth-desktop), and adds the changes described below.
 
-![Smooth Pro bar](docs/images/pro/bar-pro.png)
+![Smooth Meridian bar](docs/images/pro/bar-pro.png)
 
 ## Get started
 
@@ -21,8 +21,8 @@ Open Smooth's settings to choose which parts of Windows it replaces. Settings an
 
 - Arrange the bar's pills and choose their sizes and appearance. The main pill can remain larger while the other pills use the compact size.
 - Start includes pinned apps, folders and an app library. The optional Phone Link companion can appear beside Start when a compatible phone is connected.
-- The bar includes weather, music, volume, brightness, network activity, memory, clipboard and other configurable panels. Calendar and notifications are accessible from their respective panels.
-- The app switcher shows window previews and allows windows to be closed. Desktop peek shows the desktop while the pointer rests on the desktop control.
+- The bar includes weather, music, volume, brightness, network activity, memory, clipboard and other configurable panels. In the memory and processor panels, the end-task button ends the listed instances of a program. Calendar and notifications are accessible from their respective panels.
+- The app switcher shows window previews and allows windows to be closed. Tab changes the selected window; moving the pointer doesn't, and a click opens the chosen window. Desktop peek shows the desktop while the pointer rests on the desktop control.
 
 Panel availability depends on the selected settings and on the services or devices connected to Windows.
 Smooth can handle volume keys during games and show its non-activating volume or brightness pill over a borderless full-screen window. Exclusive Direct3D games can prevent desktop-composed overlays from appearing; Smooth keeps its overlay hidden when Windows reports that mode to avoid interrupting the game.
@@ -46,11 +46,11 @@ In standalone shell mode, Smooth can handle swipes from a compatible precision t
 
 The overview displays two Smooth-managed workspaces. Drag a window card onto another desktop preview to move it. Previews use in-memory snapshots captured when a workspace is visited, with the wallpaper as a fallback. Dismiss the overview with a three-finger downward swipe, Escape, the close button, or a click outside. These workspaces are separate from Windows virtual desktops.
 
-Change the swipe actions under **Smooth Settings → Shortcuts → Touchpad swipe gestures**. To avoid both Windows and Smooth handling the same swipe, set the Windows three- and four-finger **Swipes** actions to **Nothing** under **Windows Settings → Bluetooth & devices → Touchpad**. Tap settings are separate: select **Middle mouse button** for three-finger taps in Windows if desired. Gesture support depends on the touchpad, driver, and Windows configuration.
+Change the swipe actions under **Smooth Meridian Settings → Shortcuts → Touchpad swipe gestures**. To avoid both Windows and Smooth Meridian handling the same swipe, set the Windows three- and four-finger **Swipes** actions to **Nothing** under **Windows Settings → Bluetooth & devices → Touchpad**. Tap settings are separate: select **Middle mouse button** for three-finger taps in Windows if desired. Gesture support depends on the touchpad, driver, and Windows configuration.
 
 ## File manager and Phone Link
 
-Smooth Explorer provides folder navigation, tabs, search, archives, thumbnails, and a right-hand preview/details pane. Press **Alt+P** to show or hide the pane. It previews images, PDF, HTML and common text files, as well as file types supported by installed out-of-process Windows preview handlers; unsupported files show details instead. Folder rows can be opened by double-clicking the row.
+The built-in file manager provides folder navigation, tabs, search, archives, thumbnails, and a right-hand preview/details pane. Press **Alt+P** to show or hide the pane. It previews images, PDF, HTML and common text files, as well as file types supported by installed out-of-process Windows preview handlers; unsupported files show details instead. Folder rows can be opened by double-clicking the row.
 
 A phone exposed through Link to Windows can appear in the navigation sidebar. The file context menu can hand files to the connected phone through Phone Link when Windows provides that action. Phone availability, transfers, and clipboard synchronization depend on Windows, Phone Link, the phone, and their permissions; Smooth does not replace the Phone Link service.
 

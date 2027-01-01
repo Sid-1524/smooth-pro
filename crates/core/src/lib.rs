@@ -30,7 +30,9 @@ pub mod usage;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 
-/// The one place the product name lives.
+/// The existing application identity, retained for settings, tasks and update compatibility.
 pub const APP: &str = "Smooth Desktop";
+/// The name shown for this fork; unlike APP it does not change persisted identifiers.
+pub const DISPLAY_APP: &str = "Smooth Meridian";
 /// What it was called before.
 pub const WAS: &str = "Smooth";

@@ -190,7 +190,7 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth Desktop is still running")))
+    Err(wrong(tr("Smooth Desktop is still running").replace("Smooth Desktop", smooth_core::DISPLAY_APP)))
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
@@ -207,7 +207,7 @@ pub fn install() -> Done {
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
-        ("DisplayName", APP),
+        ("DisplayName", smooth_core::DISPLAY_APP),
         ("DisplayVersion", env!("CARGO_PKG_VERSION")),
         ("Publisher", env!("CARGO_PKG_AUTHORS")),
         ("DisplayIcon", &path),
@@ -233,13 +233,14 @@ pub fn install() -> Done {
 pub fn updated() {
     if exe() == home().join("smooth.exe") && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some() {
         let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayName", smooth_core::DISPLAY_APP);
     }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
-    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth Desktop from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(smooth_core::DISPLAY_APP), kind | MB_SETFOREGROUND) };
+    if ask(&tr("Remove Smooth Desktop from this computer?").replace("Smooth Desktop", smooth_core::DISPLAY_APP), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let to = home().join("smooth.exe");
@@ -272,7 +273,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth Desktop has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(&tr("Smooth Desktop has been removed.").replace("Smooth Desktop", smooth_core::DISPLAY_APP), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
