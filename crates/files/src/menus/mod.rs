@@ -56,6 +56,13 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shor
         let m = CreatePopupMenu();
         let add = |id: u32, glyph: &'static str, label: &str| menu::item(m, id as usize, glyph, label, false);
         let reuse = |id: u32, glyph: &'static str| if let Some(&(_, label)) = extra.iter().find(|e| e.0 == id) { add(id, glyph, label) };
+        // Windows 11's customizable inline layout puts the primary file actions first.
+        add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ar: "قص", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下", uk: "Вирізати", pl: "Wytnij"));
+        add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ar: "نسخ", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", uk: "Копіювати", pl: "Kopiuj"));
+        reuse(MENU_RENAME, "\u{E8AC}");
+        let share_entries = share::append_submenu(m, paths);
+        add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ar: "حذف", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити", pl: "Usuń"));
+        menu::sep(m);
         if paths.len() <= MOST || paths.iter().all(|p| p.is_file()) {
             add(MENU_OPEN, "\u{E8E5}", open_label());
         }
@@ -84,17 +91,12 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], shor
             add(MENU_LOCATION, "\u{E838}", t!("Открыть расположение файла", "Open file location", ar: "فتح موقع الملف", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在的位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tw: "開啟檔案位置", uk: "Відкрити розташування файлу", pl: "Otwórz lokalizację pliku"));
         }
         menu::sep(m);
-        add(MENU_CUT, "\u{E8C6}", t!("Вырезать", "Cut", ar: "قص", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下", uk: "Вирізати", pl: "Wytnij"));
-        add(MENU_COPY, "\u{E8C8}", t!("Копировать", "Copy", ar: "نسخ", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", uk: "Копіювати", pl: "Kopiuj"));
         add(MENU_COPY_PATH, "\u{E71B}", copy_path_label());
         reuse(MENU_SEND_PHONE, "\u{E8EA}");
-        let share_entries = share::append_submenu(m, paths);
         if shortcut {
             add(MENU_SHORTCUT, "\u{E71B}", create_shortcut_label()); // Windows' own is in the long menu only (#1888)
             if !ondesk::on() { add(MENU_SHORTCUT_DESKTOP, "\u{E71B}", send_to_desktop_label()); }
         }
-        reuse(MENU_RENAME, "\u{E8AC}");
-        add(MENU_DELETE, "\u{E74D}", t!("Удалить", "Delete", ar: "حذف", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", uk: "Видалити", pl: "Usuń"));
         menu::sep(m);
         reuse(MENU_EXTRACT, "\u{E896}");
         reuse(MENU_ZIP, "\u{E8B7}");
@@ -156,21 +158,13 @@ fn a_search_hit_is_worked_on_in_its_own_folder() {
 /// The menu for the selection: the short one first, the shell's own behind "Show more options".
 pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT>) {
     if zipx::split_zip(dir).is_some() { return zip_menu(h, paths, at); }
-    let phones = ui::linked_phones(&PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default()));
-    let phone_destination = match phones.as_slice() {
-        [phone] => {
-            let downloads = phone.join("storage").join("Download");
-            downloads.is_dir().then_some(downloads)
-        }
-        _ => None,
-    };
     let screens = match paths { [p] if is_wallpaper_image(p) => screen_wallpaper_items(), _ => Vec::new() };
     let mut extra = vec![
         (MENU_CMD, cmd_label()),
         (MENU_ZIP, t!("Сжать в ZIP", "Compress to ZIP", ar: "ضغط إلى ZIP", ja: "ZIP に圧縮", pt: "Compactar em ZIP", zh: "压缩为 ZIP", es: "Comprimir en ZIP", de: "In ZIP-Datei komprimieren", fr: "Compresser en ZIP", tr: "ZIP olarak sıkıştır", tw: "壓縮為 ZIP", uk: "Стиснути в ZIP", pl: "Kompresuj do ZIP")),
     ];
-    if phone_destination.is_some() && !paths.is_empty() && paths.iter().all(|p| p.is_file() && !sh::is_portable(p)) {
-        extra.push((MENU_SEND_PHONE, "Send to phone (Downloads)"));
+    if !paths.is_empty() && paths.iter().all(|p| p.is_file() && !sh::is_portable(p)) {
+        extra.push((MENU_SEND_PHONE, "Send to My Phone"));
     }
     if can_make_shortcuts(paths, dir) { extra.insert(0, (MENU_SHORTCUT_DESKTOP, send_to_desktop_label())); }
     if !desk() && matches!(paths, [p] if p.is_dir()) { extra.insert(0, (MENU_OPEN_TAB, open_tab_label())); }
@@ -237,7 +231,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
             Err(e) => warn(h, &e.message()),
         },
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(paths)) { warn(h, &e.message()) },
-        Ok(sh::MenuChoice::Custom(MENU_SEND_PHONE)) => if let Some(destination) = phone_destination { send_to_phone(h, paths, destination); },
+        Ok(sh::MenuChoice::Custom(MENU_SEND_PHONE)) => share::send_to_phone(h, paths),
         Ok(sh::MenuChoice::Custom(MENU_DELETE)) | Ok(sh::MenuChoice::Delete) => {
             delete_in_background(h, paths);
         }

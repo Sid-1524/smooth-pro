@@ -6,7 +6,7 @@ use windows::Win32::{Foundation::{CloseHandle, FILETIME}, System::Threading::{Ge
 
 /// A small, in-memory snapshot; no desktop pixels are written to disk.
 pub fn preview(monitor: &util::Monitor) -> Option<std::rc::Rc<smooth_compose::Bitmap>> {
-    use std::{mem::size_of, ptr::null_mut};
+    use std::ptr::null_mut;
     use windows_sys::Win32::Graphics::Gdi::*;
     if monitor.w <= 0 || monitor.h <= 0 { return None; }
     let w = 320i32;
@@ -14,25 +14,43 @@ pub fn preview(monitor: &util::Monitor) -> Option<std::rc::Rc<smooth_compose::Bi
     unsafe {
         let screen = GetDC(null_mut());
         if screen.is_null() { return None; }
-        let mem = CreateCompatibleDC(screen);
-        if mem.is_null() { ReleaseDC(null_mut(), screen); return None; }
+        let pixels = snapshot(screen, (monitor.x, monitor.y, monitor.w, monitor.h), (w, h));
+        ReleaseDC(null_mut(), screen);
+        pixels.map(|p| smooth_compose::Bitmap::new(w as u32, h as u32, p))
+    }
+}
+
+/// Copy and downsample a device context to opaque BGRA. The source can also be an off-screen test image.
+unsafe fn snapshot(source: windows_sys::Win32::Graphics::Gdi::HDC, (x, y, sw, sh): (i32, i32, i32, i32), (w, h): (i32, i32)) -> Option<Vec<u8>> {
+    use std::{mem::size_of, ptr::null_mut};
+    use windows_sys::Win32::Graphics::Gdi::*;
+    if source.is_null() || sw <= 0 || sh <= 0 || w <= 0 || h <= 0 { return None; }
+    unsafe {
+        let mem = CreateCompatibleDC(source);
+        if mem.is_null() { return None; }
         let mut info = BITMAPINFO::default();
         info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
         let mut bits = null_mut();
-        let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let bmp = CreateDIBSection(source, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
         if bmp.is_null() || bits.is_null() {
             if !bmp.is_null() { DeleteObject(bmp); }
-            DeleteDC(mem); ReleaseDC(null_mut(), screen); return None;
+            DeleteDC(mem); return None;
         }
         let old = SelectObject(mem, bmp);
-        let ok = !old.is_null() && StretchBlt(mem, 0, 0, w, h, screen, monitor.x, monitor.y, monitor.w, monitor.h, SRCCOPY | CAPTUREBLT) != 0;
+        // The default BLACKONWHITE mode ANDs discarded color pixels, producing dark rainbow streaks.
+        // HALFTONE preserves color when shrinking; its brush origin must be reset after setting it.
+        let mode = SetStretchBltMode(mem, HALFTONE);
+        let origin = SetBrushOrgEx(mem, 0, 0, null_mut());
+        let ok = !old.is_null() && mode != 0 && origin != 0
+            && StretchBlt(mem, 0, 0, w, h, source, x, y, sw, sh, SRCCOPY | CAPTUREBLT) != 0
+            && GdiFlush() != 0; // DIB memory cannot be read safely until GDI finishes drawing.
         let pixels = if ok {
             let mut pixels = std::slice::from_raw_parts(bits.cast::<u8>(), w as usize * h as usize * 4).to_vec();
             for px in pixels.chunks_exact_mut(4) { px[3] = 255; }
-            Some(smooth_compose::Bitmap::new(w as u32, h as u32, pixels))
+            Some(pixels)
         } else { None };
         if !old.is_null() { SelectObject(mem, old); }
-        DeleteObject(bmp); DeleteDC(mem); ReleaseDC(null_mut(), screen);
+        DeleteObject(bmp); DeleteDC(mem);
         pixels
     }
 }
@@ -206,6 +224,37 @@ impl Workspaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_downsampling_preserves_color_and_outputs_opaque_pixels() {
+        use std::{mem::size_of, ptr::null_mut};
+        use windows_sys::Win32::Graphics::Gdi::*;
+        unsafe {
+            let screen = GetDC(null_mut());
+            assert!(!screen.is_null());
+            let source = CreateCompatibleDC(screen);
+            assert!(!source.is_null());
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: 64, biHeight: -64, biPlanes: 1, biBitCount: 32, ..Default::default() };
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            assert!(!bmp.is_null() && !bits.is_null());
+            let words = std::slice::from_raw_parts_mut(bits.cast::<u32>(), 64 * 64);
+            for (i, pixel) in words.iter_mut().enumerate() {
+                // A fine red/green checkerboard: monochrome AND scaling turns this black.
+                *pixel = if (i / 64 + i % 64) % 2 == 0 { 0x00ff0000 } else { 0x0000ff00 };
+            }
+            let old = SelectObject(source, bmp);
+            assert!(!old.is_null());
+            let pixels = snapshot(source, (0, 0, 64, 64), (16, 16)).expect("capture succeeds");
+            assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
+            let p = &pixels[(8 * 16 + 8) * 4..][..4];
+            assert!(p[1] > 40 && p[2] > 40, "red and green survive downsampling: {p:?}");
+            SelectObject(source, old);
+            DeleteObject(bmp);
+            DeleteDC(source);
+            ReleaseDC(null_mut(), screen);
+        }
+    }
     #[test]
     fn recovery_journal_round_trips_and_rejects_malformed_entries() {
         let list = vec![Window { handle: 42, pid: 55, created: 1234, minimized: true, desktop: 1 }, Window { handle: 43, pid: 56, created: 1235, minimized: false, desktop: 0 }];

@@ -19,6 +19,13 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// A bar island to lower when the pointer leaves its surface, including for another monitor.
+fn left_island(old: Option<(isize, Slot, Option<Place>)>, new: Option<(isize, Slot, Option<Place>)>) -> Option<(isize, Island)> {
+    let (window, Slot::Bar(island), _) = old? else { return None };
+    if new.is_some_and(|next| (next.0, next.1) == (window, Slot::Bar(island))) { return None; }
+    Some((window, island))
+}
+
 /// What the held mouse button is doing. Screens are given by their input window.
 pub enum Grab {
     None,
@@ -124,7 +131,7 @@ impl App {
         self.last = pos;
         if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
             // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
-            self.hover = None;
+            self.forget_hover();
         }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
@@ -282,6 +289,14 @@ impl App {
     }
 
     /// The pointer is at a point of screen `n`, or has left it.
+    fn forget_hover(&mut self) {
+        if let Some((w, i)) = left_island(self.hover.take(), None) {
+            if let Some(n) = self.index(w) {
+                self.screens[n].lift(&self.st, i, false, self.motion);
+            }
+        }
+    }
+
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
@@ -294,6 +309,11 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if let Some((w, i)) = left_island(was, hit) {
+            if let Some(k) = self.index(w) {
+                self.screens[k].lift(&self.st, i, false, self.motion);
+            }
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -1112,7 +1132,7 @@ impl App {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
-        self.hover = None;
+        self.forget_hover();
         self.point(n, Some((x, y)));
         self.point_clip();
     }
@@ -1576,7 +1596,7 @@ impl App {
             }
         }
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
-            self.hover = None;
+            self.forget_hover();
         }
         if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
@@ -1836,6 +1856,8 @@ impl App {
                 self.open(What::Switcher, Some(self.here()), None);
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
+            Key::Workspace(right) => self.switch_workspace(right),
+            Key::WorkspaceOverview => if self.st.desktop_overview.is_some() { self.close(true); } else { self.desktop_overview(); },
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
@@ -2223,6 +2245,19 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_an_island_lowers_it_even_when_hover_is_cleared() {
+        let old = Some((10, Slot::Bar(Island::Memory), Some(Place::Chrome(0))));
+        let same = Some((10, Slot::Bar(Island::Memory), Some(Place::Chrome(1))));
+        let other = Some((10, Slot::Bar(Island::Apps), Some(Place::Chrome(0))));
+        let other_screen = Some((11, Slot::Bar(Island::Memory), None));
+        assert_eq!(left_island(old, same), None);
+        for next in [None, other, other_screen, Some((10, Slot::Sheet, None))] {
+            assert_eq!(left_island(old, next), Some((10, Island::Memory)));
+        }
+        assert_eq!(left_island(Some((10, Slot::Sheet, None)), None), None);
+    }
 
     #[test]
     fn three_finger_down_dismisses_only_an_open_desktop_overview() {

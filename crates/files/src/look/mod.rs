@@ -8,7 +8,7 @@ use windows_sys::Win32::Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*};
 
 mod hdr;
 mod load;
-mod document;
+pub(crate) mod document;
 mod player;
 mod psd;
 mod stage;

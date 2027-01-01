@@ -1,5 +1,14 @@
 # Changes
 
+## 1.0.9
+
+- Improve the file manager's folder navigation, full-row folder opening, sidebar, and right-hand file previews.
+- Send files to a connected phone through Phone Link and show its transfer notifications.
+- Restore the main pill's larger size and align the bar's smaller pills with it.
+- Keep the desktop visible instead of a black screen when peeking at it.
+- Recognize new messages in notifications that an app updates in place.
+- Improve workspace navigation, desktop shortcuts, and the appearance of the file manager and task manager.
+
 ## 1.0.8
 
 - Dismiss the desktop overview with a three-finger downward swipe, Escape, the close button, or a click outside.

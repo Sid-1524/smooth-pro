@@ -17,6 +17,7 @@ const PROP_KEY: i32 = 7100; // hover / press easing key of the Properties button
 const GRIP_KEY: i32 = 7200; // hover easing key of the left-edge drag grip (its own window's hover map)
 const WM_MOUSELEAVE: u32 = 0x02A3; // not exported under the enabled features
 const TIMER_DRAG: usize = 1; // coalesces pointer moves into one layout step per screen frame while the grip is dragged
+const TIMER_DOCUMENT: usize = 8; // debounce selection changes before starting a document preview
 use crate::wm::WM_PREVIEW;
 
 const W_DIP: i32 = 300; // default pane width
@@ -41,6 +42,17 @@ struct Preview { seq: u64, path: PathBuf, px: i32, stamp: Stamp, bmp: isize, dim
 #[derive(Clone, Copy)]
 enum Shown { Pending, Failed, Image(isize) }
 struct PreviewReq { seq: u64, hwnd: isize, path: PathBuf, px: i32, stamp: Stamp }
+
+enum Document {
+    Web(crate::look::document::Viewer),
+    Native(native_preview::Preview),
+    Unavailable,
+}
+impl Document {
+    fn resize(&self, r: smooth_shapes::geom::Rect) {
+        match self { Self::Web(v) => v.resize(r), Self::Native(v) => v.resize(r), Self::Unavailable => {} }
+    }
+}
 
 /// A text selection in the pane: offsets into the flattened selectable text, plus that text so a repaint with another
 /// item drops the stale selection.
@@ -72,6 +84,46 @@ thread_local! {
     static SCROLL: Cell<i32> = const { Cell::new(0) }; // pixels the text area is scrolled down (when the name / fields overflow)
     static MAX_SCROLL: Cell<i32> = const { Cell::new(0) }; // largest useful SCROLL of the current layout
     static CONTENT_KEY: RefCell<Option<String>> = const { RefCell::new(None) }; // the item the pane shows, to reset SCROLL on change
+    static DOCUMENT: RefCell<Option<(PathBuf, Document)>> = const { RefCell::new(None) };
+}
+
+fn document_rect(h: HWND) -> smooth_shapes::geom::Rect {
+    let mut cr: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetClientRect(h, &mut cr); }
+    let left = sc(GRIP_DIP + 6);
+    let top = sc(54);
+    smooth_shapes::geom::rect(left as f32, top as f32, (cr.right - left - sc(8)).max(1) as f32, (cr.bottom - top - sc(8)).max(1) as f32)
+}
+
+fn resize_document(h: HWND) {
+    let r = document_rect(h);
+    DOCUMENT.with_borrow(|d| if let Some((_, viewer)) = d { viewer.resize(r); });
+}
+
+/// Selection is queried on the UI thread after notifications finish; never hydrate phone/cloud files for a preview.
+fn sync_document(h: HWND) {
+    let path = if enabled() && !in_zip() {
+        let (_, dir, paths) = selected();
+        if sh::is_portable(&dir) { None } else {
+            match paths.as_slice() {
+                [p] if !is_picture(p) && crate::preview::local_file(p) => Some(p.clone()),
+                _ => None,
+            }
+        }
+    } else { None };
+    if DOCUMENT.with_borrow(|d| d.as_ref().is_some_and(|(old, _)| Some(old) == path.as_ref())) {
+        return resize_document(h);
+    }
+    DOCUMENT.with_borrow_mut(|d| { d.take(); });
+    if let Some(path) = path {
+        let r = document_rect(h);
+        let doc = if crate::look::document::supported_pane(&path) {
+            crate::look::document::Viewer::start(h, &path, r).map(Document::Web)
+        } else {
+            native_preview::Preview::start(h, &path, r).map(Document::Native)
+        }.unwrap_or(Document::Unavailable);
+        DOCUMENT.with_borrow_mut(|d| *d = Some((path, doc)));
+    }
 }
 
 fn marker() -> PathBuf { place_file().with_file_name("details-pane") }
@@ -263,11 +315,12 @@ pub(super) unsafe fn toggle(h: HWND) {
 /// The selection, the listing or a folder size changed: repaint the details.
 pub(super) fn refresh() {
     let h = window();
-    if !h.is_null() && !desk() { unsafe { InvalidateRect(h, ptr::null(), 0); } }
+    if !h.is_null() && !desk() { unsafe { InvalidateRect(h, ptr::null(), 0); SetTimer(h, TIMER_DOCUMENT, 80, None); } }
 }
 
 
 mod layout;
+mod native_preview;
 mod paint;
 mod snapshot;
 mod window;

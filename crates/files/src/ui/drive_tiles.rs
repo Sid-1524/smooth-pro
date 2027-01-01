@@ -107,7 +107,7 @@ unsafe fn draw_tile(dc: HDC, card: RECT, t: Tile, root: &str, icon: i32, back: u
     let Some((title, kind, cap)) = drive_info(root) else { return };
     if back != listbg() { fill(dc, card, back, sc(10)); }
     let (pad, px) = (sc(PAD), sc(t.icon));
-    let text_h = sc(if cap.is_some() { TEXT_H } else { TITLE_H + NOTE_H }); // a drive without a known capacity has no bar
+    let text_h = sc(if cap.is_some() { TEXT_H } else { TITLE_H + NOTE_H });
     let (ix, iy, left, mut y) = if t.beside {
         let mid = (card.top + card.bottom) / 2;
         (card.left + pad, mid - px / 2, card.left + 2 * pad + px, mid - text_h / 2)

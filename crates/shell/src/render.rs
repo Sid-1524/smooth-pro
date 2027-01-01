@@ -316,6 +316,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "progress" => {
+                        st.toast = st.notes.first().map(|n| {
+                            let mut note = n.clone();
+                            note.title = "Sending to phone".into();
+                            note.body = "Sending".into();
+                            note.progress = Some(smooth_core::toast::Progress { title: "Phone transfer".into(), status: "Sending".into(), value: Some(0.42), value_text: String::new() });
+                            Toast { note, until: soon, to: To::Notifications }
+                        });
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -772,6 +781,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         aumid: aumid.into(),
         title: title.into(),
         body: body.into(),
+        progress: None,
         at: utc - ago,
         face: None,
         picture: None,
@@ -868,7 +878,7 @@ mod tests {
         };
         let gfx = Gfx::new().unwrap();
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "home home-exact month notes start search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
+        let mut names: Vec<String> = "home home-exact month notes start search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-progress pill-agent pill-shot pill-code pill-timer pill-music"
             .split(' ')
             .map(String::from)
             .collect();

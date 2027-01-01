@@ -26,7 +26,7 @@ pub use layout::{ICON_BTN_W, REPAINT_TIMER, TOAST_TIMER};
 pub use menus::set_menu_theme;
 pub use navigate::{EDIT_KEYS, LIST_KEYS};
 pub(crate) use search_edit::{
-    SEARCH_MAX_LOGICAL, SEARCH_MIN_LOGICAL, new_search_edit, search_cue_for_width, search_min_w, search_placeholder,
+    SEARCH_MAX_LOGICAL, new_search_edit, search_cue_for_width, search_min_w, search_placeholder,
 };
 #[cfg(test)]
 pub use row_actions::descendants;

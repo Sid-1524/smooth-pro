@@ -2,6 +2,8 @@
 
 This is Sid-1524's integration of [Smooth Pro](https://github.com/MMETehrani/smooth-pro) and the newer [Smooth Desktop](https://github.com/laroping/smooth-desktop), based on the original [Smooth](https://github.com/fursonek/smooth). Thank you to their authors, contributors and the [WinRust](https://github.com/laroping/winrust) contributors whose components are included. See `LICENSE`, `licenses/winrust/` and the component license files for license terms. This project is distributed under GPL-3.0-only.
 
+Explorer's Shift+wheel horizontal scrolling was inspired by [DarkionAvey's GPU-accelerated Explorer view](https://github.com/DarkionAvey/windhawk-gpu-accelerated-explorer-view). Smooth implements this interaction independently; the Windhawk renderer is not included.
+
 Updates for this fork are published at [Sid-1524/smooth-pro releases](https://github.com/Sid-1524/smooth-pro/releases). The updater checks the release version and verifies the GitHub-provided SHA-256 digest before installing an update. The repository includes a release workflow for matching `vX.Y.Z` tags; GitHub Actions must be enabled for the fork before relying on automated publishing.
 
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Pro floating glass bar over three wallpapers"></p>

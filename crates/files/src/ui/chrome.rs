@@ -105,11 +105,27 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             HOT.set(NONE);
             InvalidateRect(h, ptr::null(), 0);
         }
+        WM_LBUTTONDBLCLK if y < sc(40) && hit(&layout_now(), x, y) == NONE => {
+            let root = GetAncestor(h, GA_ROOT);
+            if winrust_common::caption::height(root) > 0 {
+                PostMessageW(root, WM_SYSCOMMAND, if IsZoomed(root) != 0 { SC_RESTORE } else { SC_MAXIMIZE } as usize, 0);
+                return 0;
+            }
+        }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             hide_tip(h);
             let l = layout_now();
             let k = hit(&l, x, y);
             if k == NONE {
+                let root = GetAncestor(h, GA_ROOT);
+                if m == WM_LBUTTONDOWN && y < sc(40) && winrust_common::caption::height(root) > 0 {
+                    let mut pt = POINT { x, y };
+                    ClientToScreen(h, &mut pt);
+                    ReleaseCapture();
+                    let screen = ((pt.y as u16 as usize) << 16) | pt.x as u16 as usize;
+                    SendMessageW(root, WM_NCLBUTTONDOWN, HTCAPTION as usize, screen as isize);
+                    return 0;
+                }
                 if let Some(i) = crumb_at(x, y) {
                     if m == WM_MBUTTONDOWN { // as on a folder in the list
                         if let Some(p) = crumb_path(i) { crate::tab_open(p); }
@@ -135,7 +151,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let (n, active) = ST.with(|c| c.try_borrow().map_or((1, 0), |s| (s.tabs.len(), s.active)));
                     let mut cr: RECT = std::mem::zeroed();
                     GetClientRect(h, &mut cr);
-                    if scroll_tabs(if k == TABS_PREV { -1 } else { 1 }, cr.right, n, active) {
+                    if scroll_tabs(if k == TABS_PREV { -1 } else { 1 }, tab_strip_width(cr.right), n, active) {
                         PRESS.set((k, now()));
                         InvalidateRect(h, ptr::null(), 0);
                     }
@@ -169,7 +185,7 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             GetClientRect(h, &mut cr);
             let (n, active) = ST.with(|c| c.try_borrow().map_or((1, 0), |s| (s.tabs.len(), s.active)));
             let delta = ((wp >> 16) & 0xFFFF) as i16 as i32;
-            if wheel_tabs(delta, m == WM_MOUSEHWHEEL, cr.right, n, active) {
+            if wheel_tabs(delta, m == WM_MOUSEHWHEEL, tab_strip_width(cr.right), n, active) {
                 hide_tip(h);
                 let l = layout(cr.right, n);
                 HOT.set(hit(&l, pt.x, pt.y));

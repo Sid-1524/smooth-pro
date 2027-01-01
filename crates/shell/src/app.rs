@@ -1025,6 +1025,7 @@ impl App {
                     self.dirty |= topic::SOUND | topic::PILL;
                 }
             }
+            Ev::PhoneTransfer(stage, token) => self.phone_transfer_status(stage, token),
             Ev::Power => {
                 if self.power() {
                     self.refresh_power();
@@ -1694,6 +1695,7 @@ impl App {
         keys::SMOOTH_SNIP.store(snip, Relaxed);
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && win, Relaxed);
+        keys::WORKSPACE_KEYS.store(on && self.st.permanent.active, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
@@ -1714,7 +1716,7 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || win_only || alt_tab || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
+        if snip || win_only || alt_tab || on && (self.st.permanent.active || win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2359,6 +2361,10 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                // A removed in-progress toast must not keep showing a stale transfer.
+                if self.st.toast.as_ref().is_some_and(|t| t.note.id != 0 && t.note.progress.is_some() && !self.st.notes.iter().any(|n| n.id == t.note.id)) {
+                    self.st.toast = None;
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -2377,7 +2383,7 @@ impl App {
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
-        let text = format!("{}\n{}", n.title, n.body);
+        let text = format!("{}\n{}\n{:?}", n.title, n.body, n.progress);
         let again = self.said.0 == text && self.said.1.elapsed() < Duration::from_secs(4);
         self.said = (text, Instant::now());
         if again || self.told_by_shot(&n.aumid) {
@@ -2387,7 +2393,7 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        let secs = Duration::from_secs(if n.progress.is_some() { self.st.cfg.alerts.seconds.max(30) } else { self.st.cfg.alerts.seconds } as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -2403,10 +2409,24 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
+    /// Report only the handoff here. Actual completion belongs to Phone Link's notification.
+    fn phone_transfer_status(&mut self, stage: usize, token: u32) {
+        use smooth_platform::phone::{TRANSFER_START, TRANSFER_HANDED_OFF, TRANSFER_FAILED};
+        let source = format!("Smooth.PhoneTransfer:{token}");
+        if stage != TRANSFER_START && !self.st.toast.as_ref().is_some_and(|t| t.note.aumid == source) { return; }
+        let (title, body, progress) = match stage {
+            TRANSFER_START => ("Sending to phone", "Starting Phone Link transfer…", Some(smooth_core::toast::Progress { title: String::new(), status: "Starting Phone Link transfer…".into(), value: None, value_text: String::new() })),
+            TRANSFER_HANDED_OFF => ("Phone Link", "Transfer handed to Phone Link", None),
+            TRANSFER_FAILED => ("Phone Link", "Couldn't start the transfer", None),
+            _ => return,
+        };
+        self.toast(notify::Note { id: 0, app: "Phone Link".into(), aumid: source, title: title.into(), body: body.into(), progress, at: util::now(), face: None, picture: None, actions: vec![], link: None });
+    }
+
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n =
-            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, picture: None, actions: vec![], link: None };
+            notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), progress: None, at: util::now(), face: None, picture: None, actions: vec![], link: None };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2476,6 +2496,7 @@ impl App {
                     aumid: String::new(),
                     title: title.clone(),
                     body: body.clone(),
+                    progress: None,
                     at: util::now(),
                     face: None,
                     picture: None,
@@ -2584,7 +2605,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, picture: None, actions: vec![], link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, progress: None, at: util::now(), face: None, picture: None, actions: vec![], link: None });
                 }
             }
         }

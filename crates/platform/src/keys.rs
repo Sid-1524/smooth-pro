@@ -64,6 +64,9 @@ pub enum Key {
     DeskDismiss,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// Switch the standalone shell's workspace, or show its overview.
+    Workspace(bool),
+    WorkspaceOverview,
 }
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -72,6 +75,7 @@ pub fn mark_snip() { SNIP.store(unsafe { GetTickCount64() }, Relaxed); }
 pub static SETTINGS_KEY: AtomicU32 = AtomicU32::new(0);
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+pub static WORKSPACE_KEYS: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
@@ -177,6 +181,7 @@ struct On {
     tasks: bool,
     find: bool,
     switching: bool,
+    workspaces: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
@@ -390,6 +395,14 @@ impl Machine {
         }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+            if on.workspaces && !self.alt && !self.shift {
+                let key = if ctrl && matches!(v, VK_LEFT | VK_RIGHT) { Some(Key::Workspace(v == VK_RIGHT)) }
+                    else if !ctrl && v == VK_TAB { Some(Key::WorkspaceOverview) } else { None };
+                if let Some(key) = key {
+                    self.kept = true;
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(key) };
+                }
+            }
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
                 self.kept = true;
                 return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Sound) };
@@ -489,6 +502,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
+                    workspaces: WORKSPACE_KEYS.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                 };
@@ -551,7 +565,7 @@ fn window(h: isize) -> HWND {
 fn share(on: bool) {
     let h = HOST.load(Relaxed);
     if h != 0 {
-        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
+        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | ((WORKSPACE_KEYS.load(Relaxed) as usize) << 12) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
         }
@@ -579,6 +593,7 @@ fn ours_to_answer() -> bool {
         if high {
             let bits = GetPropW(window(host), NOTE).0 as usize;
             SETTINGS_KEY.store(((bits >> 10) & 3) as u32, Relaxed);
+            WORKSPACE_KEYS.store(bits >> 12 & 1 != 0, Relaxed);
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
             }
@@ -638,6 +653,8 @@ impl Key {
             Key::LayoutNext => (24, 0),
             Key::Released => (25, 0),
             Key::Native(k, shift) => (15, (k as isize) << 1 | shift as isize),
+            Key::Workspace(right) => (26, right as isize),
+            Key::WorkspaceOverview => (27, 0),
         }
     }
     pub fn unpack(a: usize, b: isize) -> Option<Key> {
@@ -661,6 +678,8 @@ impl Key {
             23 => Key::LayoutDone,
             24 => Key::LayoutNext,
             25 => Key::Released,
+            26 => Key::Workspace(b != 0),
+            27 => Key::WorkspaceOverview,
             15 => Key::Native((b >> 1) as u16, b & 1 != 0),
             16 => Key::Files,
             17 => Key::Tasks,
@@ -873,11 +892,34 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, layout: true, alt_shift: true, files: false, tasks: false, find: false, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, layout: true, alt_shift: true, files: false, tasks: false, find: false, notes: true, switching: false, workspaces: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
     const LWIN: u16 = VK_LWIN.0;
+    #[test]
+    fn standalone_workspace_shortcuts_use_the_same_workspaces_as_gestures() {
+        let on = On { workspaces: true, ..ALL };
+        for (arrow, right) in [(VK_LEFT.0, false), (VK_RIGHT.0, true)] {
+            for ctrl in [VK_LCONTROL.0, VK_RCONTROL.0] {
+                let keys = [(ctrl, true), (LWIN, true), (arrow, true), (arrow, false), (LWIN, false), (ctrl, false)];
+                let v = run(&mut Machine::default(), &on, &keys);
+                assert_eq!(v[2].key, Some(Key::Workspace(right)));
+                assert!(v[2].swallow && v[3].swallow);
+                assert_eq!(v[4].key, None);
+                assert_eq!(Key::unpack(Key::Workspace(right).pack().0, Key::Workspace(right).pack().1), Some(Key::Workspace(right)));
+                let native = run(&mut Machine::default(), &ALL, &keys);
+                assert!(!native[2].swallow && native[2].key.is_none());
+            }
+        }
+        let keys = [(LWIN, true), (VK_TAB.0, true), (VK_TAB.0, false), (LWIN, false)];
+        let v = run(&mut Machine::default(), &on, &keys);
+        assert_eq!(v[1].key, Some(Key::WorkspaceOverview));
+        assert!(v[1].swallow && v[2].swallow);
+        assert_eq!(Key::unpack(Key::WorkspaceOverview.pack().0, 0), Some(Key::WorkspaceOverview));
+        let native = run(&mut Machine::default(), &ALL, &keys);
+        assert!(!native[1].swallow);
+    }
     #[test]
     fn touchpad_taps_and_directional_swipes() {
         let mut m = Machine::default();
@@ -927,7 +969,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, layout: false, alt_shift: false, files: false, tasks: false, find: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, layout: false, alt_shift: false, files: false, tasks: false, find: false, notes: false, switching: false, workspaces: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -976,7 +1018,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, layout: false, alt_shift: false, files: false, tasks: false, find: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, layout: false, alt_shift: false, files: false, tasks: false, find: false, notes: false, switching: false, workspaces: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

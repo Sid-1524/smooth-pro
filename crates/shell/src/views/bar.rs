@@ -11,8 +11,12 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
-pub const H: f32 = 40.0;
+pub const H: f32 = 46.0;
 pub const PILL_H: f32 = 46.0;
+/// Small uses the original compact height; other size choices keep their current height.
+pub fn rest_height(st: &State) -> f32 {
+    if st.cfg.general.size == smooth_core::config::Size::Small { 40.0 } else { H }
+}
 pub const SLOT: f32 = 42.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
@@ -82,10 +86,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill {
         pill_height(st)
 
-    } else if i == Island::Apps && st.on_desktop() {
-        54.0
     } else {
-        H
+        rest_height(st)
     };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
@@ -318,7 +320,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop => return f.add(f.h, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(4.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -644,7 +646,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let fh = f.h;
     let expanded = st.on_desktop();
     let slot = app_slot(st);
-    let icon_sz = if expanded { (st.cfg.bar.icon_size + 8.0).max(34.0) } else { st.cfg.bar.icon_size };
+    let icon_sz = (if expanded { (st.cfg.bar.icon_size + 8.0).max(34.0) } else { st.cfg.bar.icon_size }).min(fh - 10.0);
     let mag = st.cfg.bar.magnify;
     f.gap(5.0);
     f.add(slot, |ui, r| {
@@ -1025,11 +1027,25 @@ fn draw_toast_banner(f: &mut Flow, st: &State) {
         None => ui.p.icon(g::BELL, r, 20.0, c.dim),
     });
     f.gap(13.0);
-    let body = n.body.replace('\n', " · ");
-    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+    let mut body = n.body.replace('\n', " · ");
+    if let Some(progress) = &n.progress {
+        if !progress.status.is_empty() { body = progress.status.clone(); }
+        if body.is_empty() { body = tr("In progress").into(); }
+        let amount = if !progress.value_text.is_empty() { progress.value_text.clone() }
+            else { progress.value.map(|v| format!("{}%", (v * 100.0).round() as u32)).unwrap_or_default() };
+        if !amount.is_empty() { body = format!("{body} · {amount}"); }
+    }
+    let title = n.progress.as_ref().map(|p| p.title.as_str()).filter(|s| !s.is_empty()).unwrap_or(if n.title.is_empty() { &n.app } else { &n.title });
+    let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
     f.add(w, |ui, r| {
-        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+        ui.text(title, rect(r.x, 9.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 29.0, r.w, 18.0), 12.5, 400, c.dim);
+        if let Some(progress) = &n.progress {
+            ui.p.fill(rect(r.x, 51.0, r.w, 3.0), 1.5, c.track);
+            if let Some(value) = progress.value.filter(|v| *v > 0.0) {
+                ui.p.fill(rect(r.x, 51.0, r.w * value, 3.0), 1.5, c.accent);
+            }
+        }
     });
     f.gap(8.0);
     f.add(30.0, |ui, r| {
@@ -1114,7 +1130,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         assert!(st.cfg.bar.order.contains(&Island::Notifications));
-        let note = smooth_platform::notify::Note { id: 5, app: "Test".into(), aumid: "test".into(), title: "Hello".into(), body: "Message".into(), at: 0, face: None, link: None, picture: None, actions: vec![] };
+        let note = smooth_platform::notify::Note { id: 5, app: "Test".into(), aumid: "test".into(), title: "Hello".into(), body: "Message".into(), progress: None, at: 0, face: None, link: None, picture: None, actions: vec![] };
         st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(30), to: To::Notifications });
         assert!(matches!(st.pill(), Pill::Toast));
         assert!(matches!(whole(&st, Island::Pill), Some((_, Act::ToastNotifications))));

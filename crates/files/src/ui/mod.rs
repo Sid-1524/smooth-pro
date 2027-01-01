@@ -66,7 +66,7 @@ pub(crate) use status::margin_dirty;
 pub use status::{paint_status, status_dirty};
 pub use tips::{dismiss_tip};
 pub(crate) use tips::*;
-pub use nav_pins::{HOME_ROW, nav_at, nav_hot, nav_pin_hot, nav_pin_zone, nav_refresh, nav_refresh_pins, nav_window, onedrive, onedrive_hidden, pin_action, save_pin, save_pin_place, set_onedrive_hidden};
+pub use nav_pins::{nav_at, nav_hot, nav_pin_hot, nav_pin_zone, nav_refresh, nav_refresh_pins, nav_window, onedrive, onedrive_hidden, pin_action, save_pin, save_pin_place, set_onedrive_hidden};
 pub(crate) use nav_pins::*;
 pub use drives::{command_row, FAVORITES, MAPDRIVE, drive_rows, drive_text, nav_dirty, nav_path};
 pub(crate) use drives::*;
@@ -87,7 +87,7 @@ pub fn listbg() -> u32 { if own_bg() { pal().bg } else if winrust_common::style:
 pub fn pill() -> u32 { if own_bg() { mix(pal().bg, pal().text, 0.06) } else if winrust_common::style::style().light() { mix(pal().bg, pal().text, 0.06) } else { mix(pal().bg, 0, 0.35) } }
 pub fn off() -> u32 { mix(pal().dim, pal().bg, 0.45) }
 
-pub const CHROME_H: i32 = 88;
+pub const CHROME_H: i32 = 132;
 pub const STATUS_H: i32 = 26;
 pub(crate) const LIST_MARGIN: i32 = 2; // before Name and at the right edge of grouped icon views
 

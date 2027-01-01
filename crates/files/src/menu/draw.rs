@@ -7,15 +7,15 @@ use winrust_common::style::style;
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::{Controls::*, WindowsAndMessaging::*}};
 
 /// A slim menu, with the text size of Windows' own menus.
-const MROW: i32 = 26;
-const TEXT_PX: i32 = 12;
-const SEP_H: i32 = 7;
+const MROW: i32 = 32;
+const TEXT_PX: i32 = 13;
+const SEP_H: i32 = 9;
 const EDGE: i32 = 12;
 const ICON_SLOT: i32 = 24;
 const SIDE: i32 = 7; // of the arrow and the check mark, to the right edge
 const RIGHT: i32 = 26; // kept free after the label: the arrow of a submenu stands there
-const ICON_PX: i32 = 14;
-const GLYPH_PX: i32 = 14; // symbol glyphs follow DPI only, not text scale
+const ICON_PX: i32 = 16;
+const GLYPH_PX: i32 = 16; // symbol glyphs follow DPI only, not text scale
 pub(super) const PAD: i32 = 4;
 const HOVER_R: i32 = 6;
 

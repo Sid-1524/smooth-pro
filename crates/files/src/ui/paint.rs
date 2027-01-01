@@ -160,8 +160,23 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
         // what is in it keeps its size while the tab opens
         let whole = rc(t.left, t.top, t.left + whole.right - whole.left, t.bottom);
         let by = whole.left - l.tabs[i].left;
-        let close = if labels.len() > 1 && l.close[i].right > 0 { rc(l.close[i].left + by, l.close[i].top, l.close[i].right + by, l.close[i].bottom) } else { rc(0, 0, 0, 0) };
-        let (text_r, has_spot) = tab_caption(whole, close, colors[i].is_some());
+        let close = if l.close[i].right > 0 { rc(l.close[i].left + by, l.close[i].top, l.close[i].right + by, l.close[i].bottom) } else { rc(0, 0, 0, 0) };
+        let (mut text_r, has_spot) = tab_caption(whole, close, colors[i].is_some());
+        // Use the system's own folder icon in each tab, matching Explorer.
+        if !has_spot && text_r.right - text_r.left >= sc(40) {
+            thread_local! { static FOLDER_ICON: Cell<i32> = Cell::new(-2); }
+            let icon = FOLDER_ICON.with(|c| {
+                if c.get() == -2 { c.set(stock_icon(windows_sys::Win32::UI::Shell::SIID_FOLDER)); }
+                c.get()
+            });
+            let images = small_icons();
+            if icon >= 0 && images != 0 {
+                let (mut iw, mut ih) = (0, 0);
+                ImageList_GetIconSize(images as _, &mut iw, &mut ih);
+                ImageList_Draw(images as _, icon, dc, whole.left + sc(12), (whole.top + whole.bottom - ih) / 2, ILD_TRANSPARENT);
+                text_r.left += iw + sc(6);
+            }
+        }
         if has_spot { if let Some(c) = colors[i] { spot(dc, t.left + sc(16), (t.top + t.bottom) / 2, c); } }
         if text_r.right > text_r.left { clipped(dc, *t, || text(dc, &labels[i], text_r, mix(pal().dim, pal().text, ta.max(th)), DT_LEFT)); }
         if close.right > 0 && close.right <= t.right && (on || th > 0.05) {
@@ -207,11 +222,25 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
 
     // toolbar buttons
     SelectObject(dc, f_glyph);
-    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (SEARCH, l.search, "\u{E721}", true), (VIEW, l.view, if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
+    for (k, r, g, enabled) in [(BACK, l.back, "\u{E72B}", can_back), (FWD, l.fwd, "\u{E72A}", can_fwd), (UP, l.up, "\u{E74A}", true), (RELOAD, l.reload, "\u{E72C}", true), (VIEW, l.view, if thumbs { "\u{E80A}" } else { "\u{E8FD}" }, true), (MORE, l.more, "\u{E712}", true)] {
         if r.right <= r.left { continue; }
         let r = glyph::fit(dc, g, r);
         if enabled { glow(dc, k, r, pal().bg, pal().hover, sc(8), hot == k); }
         text(dc, g, r, if enabled { pal().text } else { off() }, DT_CENTER);
+    }
+    if l.search.right > l.search.left {
+        fill(dc, l.search, pill(), sc(6));
+        glow(dc, SEARCH, l.search, pill(), pal().hover, sc(6), hot == SEARCH);
+        let icon = rc(l.search.left + sc(8), l.search.top, l.search.left + sc(32), l.search.bottom);
+        text(dc, "\u{E721}", icon, pal().dim, DT_CENTER);
+        if l.search.right - l.search.left > sc(80) {
+            SelectObject(dc, f_txt);
+            if !asking() {
+                let label = SEARCHING.with_borrow(|q| q.clone()).unwrap_or_else(|| tip_text(SEARCH).to_string());
+                text(dc, &label, rc(l.search.left + sc(36), l.search.top, l.search.right - sc(8), l.search.bottom), pal().dim, DT_LEFT);
+            }
+            SelectObject(dc, f_glyph);
+        }
     }
     // the details pane toggle: lit while the pane is shown
     if l.side.right > l.side.left {
@@ -244,10 +273,10 @@ pub(crate) unsafe fn paint_chrome(hwnd: HWND) {
     }
 
     // address pill: no outline, except an accent one while it is being edited
-    let focused = !edit.is_null() && GetFocus() == edit;
+    let focused = !asking() && !edit.is_null() && GetFocus() == edit;
     let f = hv(2000, focused);
-    fill(dc, l.pill, mix(pill(), pal().accent, f), sc(10)); // the corners of a row in the pane
-    fill(dc, rc(l.pill.left + 1, l.pill.top + 1, l.pill.right - 1, l.pill.bottom - 1), pill(), sc(9));
+    fill(dc, l.pill, mix(pill(), pal().accent, f), sc(6));
+    fill(dc, rc(l.pill.left + 1, l.pill.top + 1, l.pill.right - 1, l.pill.bottom - 1), pill(), sc(5));
     SelectObject(dc, f_glyph);
     let searching = SEARCHING.with_borrow(|s| s.clone());
     text(dc, if recent() && !asking() { "\u{E823}" } else if searching.is_some() || asking() { "\u{E721}" } else { "\u{E838}" }, rc(l.pill.left + sc(10), l.pill.top, l.pill.left + sc(38), l.pill.bottom), mix(pal().dim, pal().accent, f), DT_CENTER);

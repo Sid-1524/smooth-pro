@@ -70,11 +70,9 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         }
         return result;
     }
-    if m == WM_PAINT && list_draw::coming(h) { InvalidateRect(h, ptr::null(), 0); }
-    if m == WM_PAINT && (slide::paint(h) || list_draw::fade_paint(h)) { return 0; }
+    if m == WM_PAINT && slide::paint(h) { return 0; }
     if m == WM_TIMER && wp == slide::TIMER { slide::tick(h); return 0; }
     if m == WM_SIZE { slide::cancel(h); }
-    if m == WM_DESTROY { list_draw::fade_over(); }
     // The list paints the row under the pointer by itself, where that row will be. What is under it is asked at the end.
     if matches!(m, WM_MOUSEMOVE | WM_MOUSEHOVER) && slide::moving(h) && !marquee_active(h) { return 0; }
     if m == WM_TIMER && wp == smooth_scroll::SMOOTH_TIMER { smooth_scroll::on_timer(h); return 0; }
@@ -93,6 +91,15 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
     let goes = m == WM_CHAR && wp > 32 || m == WM_KEYDOWN && (0x21..=0x28).contains(&wp);
     if matches!(m, WM_DESTROY | WM_VSCROLL | WM_LBUTTONDOWN) || m == WM_KEYDOWN && (0x08..=0x7B).contains(&wp) && !(0x10..=0x12).contains(&wp) && !(0x30..=0x5A).contains(&wp) && !goes { smooth_scroll::cancel(h); }
     if m == WM_MOUSEWHEEL && marquee_active(h) { smooth_scroll::cancel(h); return wheel_in_drag(h, wp, lp); }
+    // Shift+wheel pans the file view horizontally, including precision-wheel deltas.
+    // Keep Ctrl+Shift+wheel available to the existing zoom handling.
+    if m == WM_MOUSEWHEEL && !desk() && wp & 0x0004 != 0 && wp & 0x0008 == 0 {
+        smooth_scroll::cancel(h);
+        let delta = ((wp >> 16) as u16 as i16) as i32;
+        let dx = -(delta * sc(96) / 120);
+        if dx != 0 { SendMessageW(h, LVM_SCROLL, dx as isize as usize, 0); }
+        return 0;
+    }
     if m == WM_MOUSEWHEEL && smooth_scroll::on_wheel(h, wp) { return 0; }
     if (m == WM_MOUSEMOVE || m == WM_LBUTTONUP || m == WM_CAPTURECHANGED) && marquee_active(h) {
         let pt = POINT { x: lp as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };

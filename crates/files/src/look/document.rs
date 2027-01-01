@@ -1,5 +1,5 @@
 //! A controller belongs to exactly one preview. Late callbacks only hold weak references.
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::{Cell, RefCell}, path::Path, rc::Rc};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
@@ -11,6 +11,18 @@ use windows::{
 
 pub(super) fn supported(path: &Path) -> bool {
     path.extension().is_some_and(|s| matches!(s.to_string_lossy().to_ascii_lowercase().as_str(), "html" | "htm" | "pdf"))
+}
+
+pub(crate) fn supported_pane(path: &Path) -> bool {
+    supported(path) || path.extension().is_some_and(|s| matches!(s.to_string_lossy().to_ascii_lowercase().as_str(), "txt" | "md" | "log" | "csv" | "json" | "xml" | "toml" | "yaml" | "yml" | "ini" | "rs" | "py" | "js" | "ts" | "css"))
+}
+
+fn plain_text(path: &Path) -> bool {
+    !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm") || e.eq_ignore_ascii_case("pdf"))
+}
+
+fn escape_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 // Only the environment is shared. Pages, handlers and controllers die with their card.
@@ -39,7 +51,7 @@ fn keep(env: &ICoreWebView2Environment) {
         ENV.set((id != 0).then(|| env.clone()));
     }
 }
-pub(super) struct Viewer(Rc<RefCell<Option<ICoreWebView2Controller>>>);
+pub(crate) struct Viewer(Rc<RefCell<Option<ICoreWebView2Controller>>>, Rc<Cell<RECT>>);
 impl Drop for Viewer {
     fn drop(&mut self) {
         if let Some(c) = self.0.take() {
@@ -58,12 +70,14 @@ impl Drop for Viewer {
 }
 
 impl Viewer {
-    pub(super) fn start(parent: windows_sys::Win32::Foundation::HWND, path: &Path, r: super::Rect) -> Option<Self> {
+    pub(crate) fn start(parent: windows_sys::Win32::Foundation::HWND, path: &Path, r: super::Rect) -> Option<Self> {
         let folder = std::path::PathBuf::from(winrust_common::home::local()?).join("SmoothPreview");
         let parent = HWND(parent);
         let path = path.to_owned();
-        let viewer = Self(Rc::default());
+        let bounds = RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 };
+        let viewer = Self(Rc::default(), Rc::new(Cell::new(bounds)));
         let target = Rc::downgrade(&viewer.0);
+        let bounds = viewer.1.clone();
         let attach = move |env: ICoreWebView2Environment| unsafe {
             if target.strong_count() == 0 {
                 return Ok(());
@@ -74,7 +88,7 @@ impl Viewer {
                 let Some(c) = controller else { return Ok(()) };
                 let Some(slot) = target.upgrade() else { return c.Close() };
                 *slot.borrow_mut() = Some(c.clone());
-                c.SetBounds(RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 })?;
+                c.SetBounds(bounds.get())?;
                 let web = c.CoreWebView2()?;
                 let settings = web.Settings()?;
                 settings.SetIsScriptEnabled(false)?;
@@ -149,6 +163,7 @@ impl Viewer {
                         .filter(|m| m.len() < 1_000_000)
                         .and_then(|_| std::fs::read_to_string(&path).ok())
                         .unwrap_or_else(|| "Preview unavailable. Use Open to view this file.".into());
+                    let body = if plain_text(&path) { format!("<pre style=\"white-space:pre-wrap;overflow-wrap:anywhere\">{}</pre>", escape_text(&body)) } else { body };
                     let html = format!(
                         r#"<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><style>@layer previewDefaults {{ :where(html) {{ background-color: white; color-scheme: light; }} }}</style>{body}"#
                     );
@@ -175,6 +190,21 @@ impl Viewer {
         }
         Some(viewer)
     }
+
+    pub(crate) fn resize(&self, r: super::Rect) {
+        let bounds = RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 };
+        self.1.set(bounds);
+        if let Some(controller) = self.0.borrow().as_ref() { unsafe { let _ = controller.SetBounds(bounds); } }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn pane_text_is_rendered_as_text_not_markup() {
+    assert!(supported_pane(Path::new("notes.txt")));
+    assert!(supported_pane(Path::new("example.PDF")));
+    assert!(!supported_pane(Path::new("archive.zip")));
+    assert_eq!(escape_text("<a>&"), "&lt;a&gt;&amp;");
 }
 
 #[cfg(test)]

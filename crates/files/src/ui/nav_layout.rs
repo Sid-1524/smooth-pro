@@ -88,6 +88,18 @@ pub(crate) unsafe fn relayout_pane(h: HWND) {
 pub unsafe fn layout_children(cw: i32, ch: i32) {
     let chrome = ST.with(|c| c.try_borrow().map_or(ptr::null_mut(), |s| s.tab));
     MoveWindow(chrome, 0, bar_height(chrome), cw, chrome_height(cw), 1);
+    if !chrome.is_null() {
+        let root = GetAncestor(chrome, GA_ROOT);
+        let caption = winrust_common::caption::height(root);
+        // Leave the three real caption buttons exposed to the parent window.
+        let all = CreateRectRgn(0, 0, cw, chrome_height(cw));
+        if caption > 0 {
+            let buttons = CreateRectRgn((cw - sc(138)).max(0), 0, cw, caption);
+            CombineRgn(all, all, buttons, RGN_DIFF);
+            DeleteObject(buttons as _);
+        }
+        if SetWindowRgn(chrome, all, 1) == 0 { DeleteObject(all as _); }
+    }
     layout_nav_and_list(cw, ch);
 }
 
@@ -108,11 +120,11 @@ pub(crate) unsafe fn nav_scroll(hwnd: HWND, by: i32) {
     if NAVSCROLL.replace(s) != s { InvalidateRect(hwnd, ptr::null(), 0); }
 }
 
-/// Keep This PC and its drives on screen when the pins would push them below
+/// Keep the drive section on screen when the pins would push it below
 /// the pane. They rejoin the scrolling list once it reaches them, so commands
 /// below the drives remain reachable. Very short panes scroll as one list.
 pub(crate) fn docked_drives(rows: &[NavItem], height: i32, scroll: i32) -> Option<(usize, i32)> {
-    let first = rows.iter().position(|it| this_pc(&it.path))?;
+    let first = rows.iter().position(|it| it.sec == Some(Section::Drives)).or_else(|| rows.iter().position(|it| this_pc(&it.path)))?;
     let count = rows[first..].iter().position(|it| it.path.as_os_str() == MAPDRIVE)?;
     if count <= 1 { return None; }
     let top = height - sc(8) - rows[first..first + count].iter().map(nav_h).sum::<i32>();
@@ -163,6 +175,18 @@ pub(crate) fn nav_row_at(y: i32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drives_dock_without_a_this_pc_row() {
+        let _guard = compact::TESTING.lock().unwrap_or_else(|e| e.into_inner());
+        set_dpi(96);
+        let row = |p: &str, sec| NavItem { path: p.into(), title: String::new(), glyph: "", cap: None, sec };
+        let mut rows: Vec<_> = (0..12).map(|_| row("pin", None)).collect();
+        rows.extend([row("", Some(Section::Drives)), row("C:\\", None), row("D:\\", None), row(MAPDRIVE, None)]);
+        let (first, top) = docked_drives(&rows, sc(300), 0).expect("drive section stays visible");
+        assert_eq!(first, 12);
+        assert_eq!(hit_row(&rows, top + nav_h(&rows[first]), sc(300), 0), Some(13));
+    }
 
     #[test]
     fn drives_keep_their_capacity_and_click_area_in_folders_and_this_pc() {

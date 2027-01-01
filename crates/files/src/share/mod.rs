@@ -89,15 +89,62 @@ pub unsafe fn append_submenu(parent_menu: HMENU, paths: &[PathBuf]) -> Vec<Share
 
 pub fn is_share_id(id: u32) -> bool { (MENU_SHARE_BASE..=MENU_SHARE_MAX).contains(&id) }
 
+/// Invoke the same Windows command used by Explorer's "Send to My Phone".
+pub fn send_to_phone(h: HWND, paths: &[PathBuf]) {
+    let child = winrust_common::launch::own().arg("--phone-send").arg((h as isize).to_string()).args(paths).stderr(std::process::Stdio::piped()).spawn();
+    match child {
+        Ok(child) => {
+            let token = child.id();
+            smooth_platform::phone::signal_transfer(smooth_platform::phone::TRANSFER_START, token);
+            let owner = h as isize;
+            std::thread::spawn(move || {
+                let output = child.wait_with_output();
+                if output.as_ref().is_ok_and(|out| out.status.success()) {
+                    smooth_platform::phone::signal_transfer(smooth_platform::phone::TRANSFER_HANDED_OFF, token);
+                } else {
+                    smooth_platform::phone::signal_transfer(smooth_platform::phone::TRANSFER_FAILED, token);
+                    let detail = output.ok().map(|out| String::from_utf8_lossy(&out.stderr).trim().to_owned()).filter(|s| !s.is_empty());
+                    let message = match detail { Some(s) => format!("Windows couldn't send the file to your phone.\n\n{s}"), None => "Windows couldn't send the file to your phone. Check Phone Link and try again.".into() };
+                    unsafe {
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+                        MessageBoxW(owner as HWND, w(&message).as_ptr(), w("Smooth Desktop").as_ptr(), MB_OK | MB_ICONWARNING);
+                    }
+                }
+            });
+        }
+        Err(e) => warn(h, &format!("Couldn't start phone sharing: {e}")),
+    }
+}
+
+/// Separate process entry point: Windows shell extensions can fail without
+/// closing the Explorer window that requested the transfer.
+pub(crate) fn phone_worker(h: HWND, paths: &[PathBuf]) -> Result<(), String> {
+    if paths.is_empty() { return Err("No files selected.".into()); }
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE, WINDOW_STYLE, WS_POPUP};
+        windows::Win32::System::Ole::OleInitialize(None).map_err(|e| format!("Initialize Windows: {}", e.message()))?;
+        let window = CreateWindowExW(WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0), windows::core::w!("STATIC"), windows::core::w!(""), WINDOW_STYLE(WS_POPUP.0), -32000, -32000, 1, 1, None, None, None, None)
+            .map_err(|e| format!("Create sharing window: {}", e.message()))?;
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        let result = system::send_to_phone(window.0, paths);
+        let _ = DestroyWindow(window);
+        let _ = h; // parent is used for reporting, while the command gets a window in its own process
+        result
+    }
+}
+
+/// Open the Windows share sheet, where Phone Link can receive the selected files.
+pub fn windows_share(h: HWND, paths: &[PathBuf]) {
+    if let Err(e) = show_system_share(h, paths) {
+        let msg = tf!("Не удалось открыть системный обмен: {}", "Couldn't open Windows Share: {}", ar: "تعذر فتح Windows Share: {}", ja: "Windows 共有を開けませんでした: {}", pt: "Não foi possível abrir o Compartilhamento do Windows: {}", zh: "无法打开系统分享面板：{}", es: "No se pudo abrir Compartir de Windows: {}", de: "Windows-Freigabe konnte nicht geöffnet werden: {}", fr: "Impossible d’ouvrir le partage Windows : {}", tr: "Windows Paylaşımı açılamadı: {}", tw: "無法開啟系統分享面板：{}", ko: "Windows 공유를 열 수 없습니다: {}", uk: "Не вдалося відкрити системний обмін: {}", pl: "Nie udało się otworzyć Udostępniania Windows: {}", e);
+        warn(h, &msg);
+    }
+}
+
 pub fn execute(h: HWND, id: u32, entries: &[ShareEntry], paths: &[PathBuf]) -> bool {
     let Some(entry) = entries.iter().find(|e| e.id == id) else { return false };
     match &entry.kind {
-        ShareKind::SystemShare => {
-            if let Err(e) = show_system_share(h, paths) {
-                let msg = tf!("Не удалось открыть системный обмен: {}", "Couldn't open Windows Share: {}", ar: "تعذر فتح Windows Share: {}", ja: "Windows 共有を開けませんでした: {}", pt: "Não foi possível abrir o Compartilhamento do Windows: {}", zh: "无法打开系统分享面板：{}", es: "No se pudo abrir Compartir de Windows: {}", de: "Windows-Freigabe konnte nicht geöffnet werden: {}", fr: "Impossible d’ouvrir le partage Windows : {}", tr: "Windows Paylaşımı açılamadı: {}", tw: "無法開啟系統分享面板：{}", ko: "Windows 공유를 열 수 없습니다: {}", uk: "Не вдалося відкрити системний обмін: {}", pl: "Nie udało się otworzyć Udostępniania Windows: {}", e);
-                warn(h, &msg);
-            }
-        }
+        ShareKind::SystemShare => windows_share(h, paths),
         ShareKind::Telegram(exe) => {
             let mut cmd = Command::new(exe);
             cmd.arg("-sendpath");

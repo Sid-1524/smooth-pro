@@ -26,7 +26,6 @@ pub fn show_painted(h: HWND, show: impl FnOnce()) {
         cloak(1);
         show();
         RedrawWindow(h, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
-        super::list_draw::seen_from_now();
         cloak(0);
     }
 }

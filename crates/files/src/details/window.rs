@@ -26,7 +26,8 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
     match m {
         WM_PAINT => { paint(h); 0 }
         WM_ERASEBKGND => 1,
-        WM_SIZE => { InvalidateRect(h, ptr::null(), 0); 0 }
+        WM_SIZE => { resize_document(h); InvalidateRect(h, ptr::null(), 0); 0 }
+        WM_TIMER if wp == TIMER_DOCUMENT => { KillTimer(h, TIMER_DOCUMENT); sync_document(h); 0 }
         WM_TIMER if wp == TIMER_DRAG => {
             if let Some(dip) = PENDING.take() {
                 if W_CUR.get() != dip { W_CUR.set(dip); ui::relayout_pane(h); }
@@ -197,6 +198,8 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         }
         WM_COPY => { copy_selection(h); 0 }
         WM_DESTROY => {
+            KillTimer(h, TIMER_DOCUMENT);
+            DOCUMENT.with_borrow_mut(|d| { d.take(); });
             if DRAG.take().is_some() {
                 KillTimer(h, TIMER_DRAG);
                 ui::timer_precise(false);

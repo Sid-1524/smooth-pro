@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{actions, face, lines, link, picture, Face, NoteAction};
+use smooth_core::toast::{actions, face, lines, link, picture, progress, Face, NoteAction, Progress};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -20,6 +20,7 @@ pub struct Note {
     pub aumid: String,
     pub title: String,
     pub body: String,
+    pub progress: Option<Progress>,
     /// Seconds since 1970, UTC.
     pub at: i64,
     pub face: Option<Face>,
@@ -71,6 +72,9 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     let mut out = vec![];
     for id in ids {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
+        let data: Vec<(String, String)> = db.rows(c"SELECT Key, Value FROM NotificationData WHERE NotificationId = ?1", *id as i64)
+            .unwrap_or_default().into_iter().filter_map(|row| <[String; 2]>::try_from(row).ok()).map(|[k, v]| (k, v)).collect();
+        let progress = progress(&xml, &data);
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
@@ -79,6 +83,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             aumid: sender,
             title,
             body: lines.join("\n"),
+            progress,
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
@@ -108,6 +113,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         aumid: info.and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default(),
         title,
         body: lines.join("\n"),
+        progress: None,
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
@@ -147,6 +153,16 @@ impl Dismissed {
     }
 }
 
+/// A Windows toast can update in place without receiving a new notification ID.
+fn updated_notifications(before: &[Note], now: &[Note]) -> Vec<u32> {
+    now.iter().filter_map(|n| {
+        let old = before.iter().find(|old| old.id == n.id && old.aumid == n.aumid)?;
+        let phone = n.aumid.to_ascii_lowercase().contains("microsoft.yourphone_") || n.app.eq_ignore_ascii_case("Phone Link");
+        let message_changed = old.title != n.title || old.body != n.body || old.at != n.at;
+        (message_changed || ((old.progress.is_some() || n.progress.is_some() || phone) && old != n)).then_some(n.id)
+    }).collect()
+}
+
 /// `dismissed` is the file for what the user has cleared.
 pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -159,7 +175,7 @@ pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
         let mut gone = Dismissed::load(dismissed);
         let mut last: Vec<Note> = vec![];
         // What there was at the last look, words or not.
-        let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
+        let mut late: u32 = 0;
         let mut seen: Option<HashSet<u32>> = None;
         let mut looks = Looks::default();
         loop {
@@ -193,9 +209,6 @@ pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
                 continue;
             };
             let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
-                continue;
-            }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
                 None if late < 5 => {
@@ -208,17 +221,17 @@ pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
             gone.sift(&mut now, crate::util::now());
-            looked = if late == 0 {
-                ids
-            } else {
-                looks.again();
-                vec![]
-            };
-            now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
+            if late != 0 { looks.again(); }
+            now.retain(|n| !n.title.is_empty() || !n.body.is_empty() || n.progress.is_some());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            let mut new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+            if seen.is_some() {
+                new.extend(updated_notifications(&last, &now));
+                new.sort_unstable();
+                new.dedup();
+            }
             seen = Some(ids);
             if now != last {
                 last = now.clone();
@@ -233,9 +246,36 @@ pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
 mod tests {
     use super::*;
     #[test]
+    fn updated_progress_uses_the_same_notification_id() {
+        let note = Note { id: 7, app: "Phone Link".into(), aumid: "phone".into(), title: "Transfer".into(), body: String::new(), progress: Some(Progress { title: String::new(), status: "Sending".into(), value: Some(0.2), value_text: String::new() }), at: 1, face: None, link: None, picture: None, actions: vec![] };
+        let mut next = note.clone();
+        next.progress.as_mut().unwrap().value = Some(0.7);
+        assert_eq!(updated_notifications(&[note.clone()], &[next.clone()]), vec![7]);
+        assert!(updated_notifications(&[next.clone()], &[next.clone()]).is_empty());
+        let mut finished = next.clone();
+        finished.progress = None;
+        finished.body = "Sent".into();
+        assert_eq!(updated_notifications(&[next], &[finished.clone()]), vec![7]);
+        let mut phone_update = finished.clone();
+        phone_update.body = "Transfer complete".into();
+        assert_eq!(updated_notifications(&[finished], &[phone_update]), vec![7]);
+    }
+
+    #[test]
+    fn a_message_replacing_an_existing_notification_is_new() {
+        let note = Note { id: 8, app: "Discord".into(), aumid: "discord".into(), title: "Chat".into(), body: "One".into(), progress: None, at: 1, face: None, link: None, picture: None, actions: vec![] };
+        let mut next = note.clone();
+        next.body = "Two".into();
+        assert_eq!(updated_notifications(&[note.clone()], &[next.clone()]), vec![8]);
+        assert!(updated_notifications(&[next.clone()], &[next.clone()]).is_empty());
+        next.aumid = "another-app".into();
+        assert!(updated_notifications(&[note], &[next]).is_empty());
+    }
+
+    #[test]
     fn dismissed_ones_stay_away() {
         let file = std::env::temp_dir().join(format!("smooth-dismissed-{}.txt", std::process::id()));
-        let note = |id, at| Note { id, app: String::new(), aumid: String::new(), title: "a".into(), body: String::new(), at, face: None, link: None, picture: None, actions: vec![] };
+        let note = |id, at| Note { id, app: String::new(), aumid: String::new(), title: "a".into(), body: String::new(), progress: None, at, face: None, link: None, picture: None, actions: vec![] };
         Dismissed::load(file.clone()).add([(1, 10), (2, 20)].into_iter());
         // After a restart.
         let mut d = Dismissed::load(file.clone());

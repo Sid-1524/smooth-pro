@@ -88,14 +88,12 @@ fn nav_fill(h: HWND) {
     let mut v = vec![head(Section::Quick, pins::heading())];
     let mut pin_count = 0;
     if !section_folded(Section::Quick) {
-        v.push(NavItem { title: t!("Главная", "Home", ar: "الرئيسية", ja: "ホーム", pt: "Início", zh: "主页", es: "Inicio", de: "Start", fr: "Accueil", tr: "Ana sayfa", tw: "首頁", ko: "홈", uk: "Головна", pl: "Strona główna").into(), path: home.clone(), glyph: "\u{E80F}", cap: None, sec: None });
         let rows = pin_rows();
         pin_count = rows.len();
         v.extend(rows);
         if let Some(p) = onedrive().filter(|_| !onedrive_hidden()) {
             v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None, sec: None });
         }
-        if recent_allowed() { v.push(NavItem { title: recent_label().into(), path: RECENT.into(), glyph: "\u{E823}", cap: None, sec: None }); }
         let favorites = labels::folders();
         if !favorites.is_empty() {
             let folded = labels::folded();
@@ -103,16 +101,16 @@ fn nav_fill(h: HWND) {
             if !folded { v.extend(favorites.into_iter().map(|p| NavItem { title: label(&p), path: p, glyph: FAVORITE_GLYPH, cap: None, sec: None })); }
         }
         v.push(NavItem { title: t!("Корзина", "Recycle Bin", ar: "سلة المحذوفات", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", uk: "Кошик", pl: "Kosz").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None, sec: None });
-        v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None, sec: None });
+    }
+    // Phone Link's shell entry is a device, not a disk. Keep it accessible as its own sidebar item.
+    for phone in linked_phones(&home) {
+        let title = phone.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        v.push(NavItem { title, path: phone, glyph: "\u{E8EA}", cap: None, sec: None });
     }
     let drives = DRIVES.with_borrow(Vec::clone);
     v.push(head(Section::Drives, drives_label()));
     if !section_folded(Section::Drives) {
         v.extend(drives.iter().filter(|d| d.icon != SIID_DRIVENET).map(drive_item));
-        for phone in linked_phones(&home) {
-            let title = phone.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            v.push(NavItem { title, path: phone, glyph: "\u{E8EA}", cap: None, sec: None });
-        }
     }
     v.push(head(Section::Network, network_label()));
     if !section_folded(Section::Network) {

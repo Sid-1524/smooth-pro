@@ -6,7 +6,9 @@ use winrust_common::edits::{CTRL_BACKSPACE, delete_word};
 
 /// F4 / Ctrl+L / Alt+D: the address box, its text selected.
 pub(super) fn address_focus() {
-    let edit = ST.with_borrow(|st| st.edit);
+    let (edit, tab) = ST.with_borrow(|st| (st.edit, st.tab));
+    ui::set_asking(false);
+    ui::place_edit(tab);
     unsafe {
         ShowWindow(edit, SW_SHOW);
         SetFocus(edit);

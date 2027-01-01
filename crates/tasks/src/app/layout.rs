@@ -62,7 +62,7 @@ impl App {
         let nav_toggle = R::new(0, px(6.0), px(NAV_W), px(6.0 + 44.0));
         let nav_items: Vec<R> = (0..NAV.len()).map(|i| R::new(0, px(56.0 + i as f64 * 39.0), nav_w, px(56.0 + i as f64 * 39.0 + 39.0))).collect();
         let band = R::new(nav_w, 0, w, px(BAND_H));
-        let title = R::new(band.l + px(20.0), 0, band.l + px(320.0), band.b);
+        let title = R::new(band.l + px(20.0), px(36.0), band.l + px(320.0), band.b);
         // кнопки справа налево
         let mut buttons = vec![];
         let mut right = band.r - px(12.0);
@@ -73,23 +73,22 @@ impl App {
             *b = (Btn::Restart, crate::restart::label(), '\u{E72C}');
         }
         let mut widths: Vec<i32> = all.iter().map(|b| if b.1.is_empty() { px(ICON_BTN_W) } else { g.text_w(b.1, Font::Ui) + px(48.0) }).collect();
-        let search_l = title.l + (g.text_w(page_title(ui.page), Font::Title) + px(20.0)).max(px(190.0));
         let cue_w = g.text_w(search_placeholder(), Font::Ui);
         let need_search = search_min_w(cue_w, s);
-        if ui.page_has_search() {
-            let room = right - search_l - need_search - px(12.0) - px(4.0) * all.len() as i32;
-            fit_buttons(&mut widths, px(ICON_BTN_W), room);
-        }
+        let title_right = title.l + g.text_w(page_title(ui.page), Font::Title) + px(20.0);
+        let room = right - title_right - px(4.0) * all.len() as i32;
+        fit_buttons(&mut widths, px(ICON_BTN_W), room);
         for ((btn, label, glyph), bw) in all.into_iter().zip(widths).rev() {
-            let r = R::new(right - bw, px(10.0), right, px(10.0 + 32.0));
+            let r = R::new(right - bw, px(46.0), right, px(46.0 + 32.0));
             buttons.push((r, btn, label, glyph));
             right -= bw + px(4.0);
         }
         buttons.reverse();
-        let btn_left = buttons.first().map_or(band.r, |b| b.0.l);
-        let sw = px(SEARCH_MAX_LOGICAL).max(need_search).min((btn_left - px(12.0) - search_l).max(px(SEARCH_MIN_LOGICAL)));
-        let sx = ((band.l + btn_left) / 2 - sw / 2 + px(60.0)).min(btn_left - px(12.0) - sw).max(search_l);
-        let search = R::new(sx, px(10.0), sx + sw, px(10.0 + 32.0));
+        let search_l = band.l + px(20.0);
+        let available = (band.r - px(12.0) - search_l).max(0);
+        let sw = px(SEARCH_MAX_LOGICAL).max(need_search).min(available);
+        let sx = ((band.l + band.r - sw) / 2).max(search_l);
+        let search = R::new(sx, px(2.0), sx + sw, px(34.0));
         let search_cue = search_cue_for_width(sw, cue_w, s, lang!());
         let body = R::new(nav_w, band.b, w, h);
         let mut lay = Lay {

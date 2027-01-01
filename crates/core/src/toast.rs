@@ -40,6 +40,32 @@ fn end_of_tag(s: &str) -> Option<usize> {
     })
 }
 
+/// A progress bar published by the sending application in its Windows toast.
+/// `value` is None for indeterminate or unavailable progress.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub title: String,
+    pub status: String,
+    pub value: Option<f32>,
+    pub value_text: String,
+}
+
+/// Read a progress element and resolve Windows notification-data bindings.
+pub fn progress(xml: &str, data: &[(String, String)]) -> Option<Progress> {
+    let pos = xml.find("<progress")?;
+    let rest = &xml[pos + "<progress".len()..];
+    if !rest.starts_with(char::is_whitespace) && !rest.starts_with('>') { return None; }
+    let tag = &rest[..end_of_tag(rest)?];
+    let get = |name: &str| -> String {
+        let v = attr(tag, name).unwrap_or_default();
+        if let Some(key) = v.strip_prefix('{').and_then(|v| v.strip_suffix('}')) {
+            data.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+        } else { v }
+    };
+    let value = get("value").parse::<f32>().ok().filter(|v| v.is_finite() && (0.0..=1.0).contains(v));
+    Some(Progress { title: get("title"), status: get("status"), value, value_text: get("valueStringOverride") })
+}
+
 /// A picture shown beside the words, usually whoever wrote them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Face {
@@ -203,6 +229,20 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn progress_uses_bound_values_and_handles_indeterminate() {
+        let xml = r#"<toast><visual><binding><progress title="{name}" value="{value}" status="{status}" valueStringOverride="{label}"/></binding></visual></toast>"#;
+        let data = [("name".into(), "Phone transfer".into()), ("value".into(), "0.42".into()), ("status".into(), "Sending".into()), ("label".into(), "42%".into())];
+        let p = progress(xml, &data).unwrap();
+        assert_eq!(p.title, "Phone transfer");
+        assert_eq!(p.value, Some(0.42));
+        assert_eq!(p.status, "Sending");
+        assert_eq!(p.value_text, "42%");
+        assert_eq!(progress(r#"<progress value='indeterminate' status='Starting'/>"#, &[]).unwrap().value, None);
+        assert_eq!(progress(r#"<progress value='1.4' status='Invalid'/>"#, &[]).unwrap().value, None);
+        assert!(progress("<toast/>", &[]).is_none());
+    }
+
     #[test]
     fn reads_the_words() {
         let xml = &r#"<toast launch="a>b"><visual><binding template="ToastGeneric"><text hint-maxLines="1"> Ola &amp; Jan </text><text/><text></text>

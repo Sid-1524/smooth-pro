@@ -373,8 +373,13 @@ pub fn peek(what: Option<Target>, above: isize) {
         let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, Preview>(f);
         let _ = match what {
             Some(Target::Window(h)) => f(true.into(), hwnd(h), hwnd(above), FROM_PREVIEW, std::ptr::null()),
-            // Ours shows nothing where there is no bar, so looking at it is looking at the desktop.
-            Some(Target::Desktop) => f(true.into(), hwnd(above), hwnd(above), FROM_PREVIEW, std::ptr::null()),
+            // The bar is a transparent, non-redirected window; peeking at it can produce a black screen.
+            // Smooth's own desktop has this title, while a regular Windows shell supplies GetShellWindow.
+            Some(Target::Desktop) => {
+                let desktop = FindWindowW(w!("Progman"), w!("rs-desktop")).unwrap_or_else(|_| GetShellWindow());
+                if desktop.0.is_null() { return; }
+                f(true.into(), desktop, hwnd(above), FROM_PREVIEW, std::ptr::null())
+            }
             None => f(false.into(), HWND::default(), HWND::default(), FROM_PREVIEW, std::ptr::null()),
         };
     }

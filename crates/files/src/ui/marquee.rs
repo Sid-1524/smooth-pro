@@ -101,15 +101,6 @@ pub(crate) unsafe fn point_on_row(h: HWND, cr: RECT, pt: POINT) -> bool {
     let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
     if SendMessageW(h, LVM_GETITEMRECT, i, &mut r as *mut _ as isize) == 0 { return false; }
     let card = card_rect(r, fitted::rows_right(h, cr.right));
-    let width = SendMessageW(h, LVM_GETCOLUMNWIDTH, 0, 0) as i32;
-    if pt.x < width && pt.x > card.left + sc(48) {
-        let name = ST.with(|c| c.try_borrow().ok().and_then(|s| s.rows.get(i).map(|row| row.name.clone())));
-        if let Some(name) = name {
-            let text: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            let len = SendMessageW(h, LVM_GETSTRINGWIDTHW, 0, text.as_ptr() as isize) as i32;
-            if len > 0 && pt.x > card.left + sc(48) + len { return false; }
-        }
-    }
     pt.x >= card.left && pt.x < card.right && pt.y >= card.top && pt.y < card.bottom
 }
 
@@ -309,6 +300,34 @@ pub(crate) unsafe fn draw_marquee(dc: HDC, clip: RECT, mut mr: RECT) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn details_row_is_clickable_across_the_visible_card() {
+        let _spacing = compact::TESTING.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe {
+            InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES });
+            let inst = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(ptr::null());
+            let host = CreateWindowExW(0, w("STATIC").as_ptr(), ptr::null(), WS_POPUP, 0, 0, 600, 300, ptr::null_mut(), ptr::null_mut(), inst, ptr::null());
+            assert!(!host.is_null());
+            let list = CreateWindowExW(0, w("SysListView32").as_ptr(), ptr::null(), WS_CHILD | LVS_REPORT | LVS_OWNERDATA, 0, 0, 580, 280, host, ptr::null_mut(), inst, ptr::null());
+            assert!(!list.is_null());
+            col(list, 0, "Name", 350);
+            col(list, 1, "Type", 150);
+            put(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_FULLROWSELECT as usize, LVS_EX_FULLROWSELECT as isize);
+            put(list, LVM_SETITEMCOUNT, 1, 0);
+            ST.with_borrow_mut(|s| { s.main_list = list; s.rows = vec![row("Folder".into(), None)]; });
+            let mut item = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
+            assert_ne!(put(list, LVM_GETITEMRECT, 0, &mut item as *mut _ as isize), 0);
+            let mut cr: RECT = std::mem::zeroed();
+            GetClientRect(list, &mut cr);
+            let y = (item.top + item.bottom) / 2;
+            assert!(point_on_row(list, cr, POINT { x: 200, y }), "blank space in the Name column is part of the row");
+            assert!(point_on_row(list, cr, POINT { x: 400, y }), "other columns are part of the row");
+            assert!(!point_on_row(list, cr, POINT { x: 200, y: item.bottom + 40 }), "space below the item remains empty");
+            ST.with_borrow_mut(|s| { s.main_list = ptr::null_mut(); s.rows.clear(); });
+            DestroyWindow(host);
+        }
+    }
 
     #[test]
     fn shrinking_a_details_marquee_deselects_rows_outside_the_box() {

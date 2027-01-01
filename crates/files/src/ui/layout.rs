@@ -36,22 +36,21 @@ pub(crate) fn new_button_w() -> i32 {
     })
 }
 
-// Allow room for the full command strip and the breadcrumbs before sharing a row.
-// Use only the client width so navigation and search never move the file list vertically.
-fn separate_address(cw: i32) -> bool { cw < sc(1100) }
+/// The tab strip occupies the caption row, like Windows File Explorer.
+pub(crate) fn bar_height(_h: HWND) -> i32 { 0 }
 
-/// Where the chrome begins in the window `h` or in the one around its child `h`: below the title bar.
-pub(crate) fn bar_height(h: HWND) -> i32 {
-    winrust_common::caption::height(unsafe { GetAncestor(h, GA_ROOT) })
+/// Keep tabs out of the native minimize, maximize and close buttons.
+pub(crate) fn tab_strip_width(cw: i32) -> i32 {
+    let chrome = ST.with(|s| s.try_borrow().map_or(ptr::null_mut(), |s| s.tab));
+    let root = unsafe { GetAncestor(chrome, GA_ROOT) };
+    if !root.is_null() && winrust_common::caption::height(root) > 0 { (cw - sc(146)).max(0) } else { cw }
 }
 
-pub(crate) fn chrome_height(cw: i32) -> i32 {
-    sc(CHROME_H) + if separate_address(cw) { sc(44) } else { 0 }
-}
+pub(crate) fn chrome_height(_cw: i32) -> i32 { sc(CHROME_H) }
 
 pub(crate) fn layout(cw: i32, n: usize) -> Layout {
     let active = ST.with(|s| s.try_borrow().map_or(0, |s| s.active));
-    let TabStrip { tabs, close, prev: tabs_prev, next: tabs_next, plus, first: tab_first, visible: tab_visible } = layout_tabs(cw, n, active);
+    let TabStrip { tabs, close, prev: tabs_prev, next: tabs_next, plus, first: tab_first, visible: tab_visible } = layout_tabs(tab_strip_width(cw), n, active);
     let (by0, by1, bs) = (sc(44), sc(80), sc(36));
     let gap = sc(4);
     let step = bs + gap;
@@ -69,6 +68,14 @@ pub(crate) fn layout(cw: i32, n: usize) -> Layout {
     let fwd = take_left(5);
     let up = take_left(4);
     let reload = take_left(6);
+    // Windows places the address and search fields beside the navigation buttons,
+    // with the file commands in a second row below them.
+    let available = (cw - pad - left).max(0);
+    let search_w = if available >= sc(300) { sc(200).min(available / 3) } else if available >= sc(100) { bs } else { 0 };
+    let search = if search_w > 0 { rc(cw - pad - search_w, by0, cw - pad, by1) } else { hidden };
+    let address_right = if search_w > 0 { search.left - gap } else { cw - pad };
+    let pill = if address_right > left + sc(40) { rc(left, by0, address_right, by1) } else { hidden };
+    let (by0, by1) = (sc(88), sc(124));
     let mut right = cw - pad;
     let mut take_right = |priority| {
         if slots < priority { return hidden; }
@@ -79,29 +86,20 @@ pub(crate) fn layout(cw: i32, n: usize) -> Layout {
     let more = if slots == 0 { rc(0, by0, cw, by1) } else { take_right(1) };
     let side = take_right(8);
     let view = take_right(7);
-    let search = take_right(3);
     let (can_new, drives) = ST.with(|s| s.try_borrow().map_or((false, false), |s| (can_create(&s.dir), this_pc(&s.dir))));
-    let new_left = reload.right + sc(6);
+    let new_left = pad;
     let new = if can_new && slots >= 9 {
-        let room = search.left - new_left - sc(8);
+        let room = right - new_left - sc(8);
         let width = if new_button_w() <= room { new_button_w() } else { bs };
         if width <= room { rc(new_left, by0, new_left + width, by1) } else { hidden }
     } else { hidden };
-    // A separate address row frees the whole gap between navigation and Search.
-    let start = new.right.max(left - gap) + sc(8);
-    let reserve = if separate_address(cw) { 0 } else { sc(120) + sc(8) };
-    let limit = search.left - sc(8) - reserve;
+    let start = if new.right > new.left { new.right + sc(8) } else { pad };
+    let limit = right.max(0);
     let cmds: Vec<RECT> = if drives || slots < 8 { vec![] } else {
         (0..CMD_GLYPHS.len() as i32).map(|i| {
             let x = start + i * step;
             rc(x, by0, x + bs, by1)
         }).take_while(|r| r.right <= limit).collect()
-    };
-    let pill = if separate_address(cw) {
-        let left = sc(12).min(cw / 2);
-        rc(left, sc(CHROME_H), cw - left, chrome_height(cw) - sc(8))
-    } else {
-        rc(cmds.last().map_or(start, |r| r.right + sc(8)), by0, search.left - sc(8), by1)
     };
     Layout { tabs, close, tabs_prev, tabs_next, tab_first, tab_visible, plus, back, fwd, up, reload, new, pill, search, view, side, more, cmds }
 }
@@ -179,7 +177,7 @@ pub unsafe fn clear_remote_tab_drag(_h: HWND) {
 }
 
 pub(crate) fn hit(l: &Layout, x: i32, y: i32) -> i32 {
-    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) && l.tabs.len() > 1 { return CLOSE + i as i32; } }
+    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) { return CLOSE + i as i32; } }
     for (i, t) in l.tabs.iter().enumerate() { if inside(t, x, y) { return TAB + i as i32; } }
     for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SEARCH, &l.search), (VIEW, &l.view), (SIDE, &l.side), (MORE, &l.more), (TABS_PREV, &l.tabs_prev), (TABS_NEXT, &l.tabs_next), (PLUS, &l.plus)] {
         if inside(r, x, y) { return k; }
@@ -216,15 +214,18 @@ pub fn place_edit(chrome: HWND) {
         if edit.is_null() { return; }
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(chrome, &mut r);
-        let p = layout(r.right, n.max(1)).pill;
+        let l = layout(r.right, n.max(1));
+        let search_field = asking() && l.search.right - l.search.left > sc(80);
+        let p = if search_field { l.search } else { l.pill };
         // as high as its text, so that this sits in the middle like the painted path
         let eh = winrust_common::caret::line_height(edit);
-        let right_pad = if asking() || searching() {
+        let right_pad = if !search_field && (asking() || searching()) {
             scope_chip_metrics(chrome, &dir).map_or(sc(16), |(_, w)| w + sc(16))
         } else {
             sc(16)
         };
-        MoveWindow(edit, p.left + sc(40), (p.top + p.bottom - eh) / 2, (p.right - p.left - sc(40) - right_pad).max(0), eh, 1);
+        let inset = sc(if search_field { 36 } else { 40 });
+        MoveWindow(edit, p.left + inset, (p.top + p.bottom - eh) / 2, (p.right - p.left - inset - right_pad).max(0), eh, 1);
         if GetFocus() != edit { ShowWindow(edit, SW_HIDE); } // the path parts are painted instead until the pill is clicked
     }
 }

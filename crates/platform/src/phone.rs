@@ -88,3 +88,27 @@ pub fn read() -> Phone {
     }
     out
 }
+
+/// Private, text-free signals between the file manager and Smooth's bar.
+pub const TRANSFER_START: usize = 1;
+pub const TRANSFER_HANDED_OFF: usize = 2;
+pub const TRANSFER_FAILED: usize = 3;
+
+pub fn transfer_message() -> u32 {
+    use std::sync::OnceLock;
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!("SmoothPhoneTransferStatus")) })
+}
+
+pub fn signal_transfer(stage: usize, token: u32) {
+    use windows::Win32::{Foundation::{LPARAM, WPARAM}, UI::WindowsAndMessaging::{FindWindowW, PostMessageW}};
+    if !matches!(stage, TRANSFER_START | TRANSFER_HANDED_OFF | TRANSFER_FAILED) { return; }
+    let message = transfer_message();
+    if message == 0 { return; }
+    unsafe {
+        let title = windows::core::HSTRING::from(crate::util::data_dir().as_os_str());
+        if let Ok(host) = FindWindowW(windows::core::w!("SmoothShellHost"), windows::core::PCWSTR(title.as_ptr())) {
+            let _ = PostMessageW(Some(host), message, WPARAM(stage), LPARAM(token as isize));
+        }
+    }
+}

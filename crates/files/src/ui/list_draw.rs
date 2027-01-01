@@ -116,10 +116,8 @@ pub(crate) fn card_bg(sel: bool, hot: bool, focus: bool) -> u32 {
 }
 
 pub(crate) const ROW_TIMER: usize = 0x52_57;
-const COME_MS: f32 = 160.0;
 thread_local! {
     static EASING: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-    static COMING: RefCell<(PathBuf, u64)> = const { RefCell::new((PathBuf::new(), 0)) };
 }
 
 /// How much of the highlight row `i` shows; asks for another frame of this row until it is there.
@@ -130,90 +128,6 @@ unsafe fn row_glow(list: HWND, i: usize, hot: bool) -> f32 {
         winrust_common::frames::next(list, ROW_TIMER);
     }
     v
-}
-
-/// Another folder comes in out of the background.
-unsafe fn come_in(list: HWND, dc: HDC, r: RECT) {
-    if !winrust_common::motion::enabled() || r.bottom <= r.top { return; }
-    let dir = ST.with(|c| c.try_borrow().map_or_else(|_| PathBuf::new(), |s| s.dir.clone()));
-    let since = COMING.with_borrow_mut(|c| {
-        if !dir.as_os_str().is_empty() && c.0 != dir { *c = (dir, now()); }
-        c.1
-    });
-    let t = now().saturating_sub(since) as f32 / COME_MS;
-    if t >= 1.0 { FADE.set(None); return; }
-    // Only a picture of the whole list can stand for it.
-    let mut all: RECT = std::mem::zeroed();
-    GetClipBox(dc, &mut all);
-    let whole = all.left <= r.left && all.top <= r.top && all.right >= r.right && all.bottom >= r.bottom;
-    FADE.set(if whole { Fade::of(list, dc, r, since) } else { None });
-    veil(dc, r, t);
-    EASING.with_borrow_mut(|e| { e.clear(); e.push(-1) }); // all of it
-    winrust_common::frames::next(list, ROW_TIMER);
-}
-
-/// The list as it was painted a moment ago, for the frames in which only the veil over it gets thinner.
-struct Fade { list: isize, since: u64, made: u64, r: RECT, clear: slide::Picture, frame: slide::Picture }
-impl Fade {
-    unsafe fn of(list: HWND, dc: HDC, r: RECT, since: u64) -> Option<Self> {
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        let (clear, frame) = (slide::Picture::new(dc, 0, w, h)?, slide::Picture::new(dc, 0, w, h)?);
-        BitBlt(clear.dc, 0, 0, w, h, dc, r.left, r.top, SRCCOPY);
-        Some(Self { list: list as isize, since, made: now(), r, clear, frame })
-    }
-}
-thread_local! { static FADE: RefCell<Option<Fade>> = const { RefCell::new(None) }; }
-/// After this long the list is painted anew, for the icons that have come meanwhile.
-const FRESH_MS: u64 = 50;
-/// The details list is still coming in. All of it is painted meanwhile: a row painted alone would stand there clear, and the
-/// picture kept of the list would have the veil in it.
-pub(crate) fn coming(list: HWND) -> bool {
-    winrust_common::motion::enabled()
-        && ST.with(|c| c.try_borrow().is_ok_and(|s| s.main_list == list && !s.thumbs && COMING.with_borrow(|c| c.0 == s.dir && (now().saturating_sub(c.1) as f32) < COME_MS)))
-}
-
-/// The window appears now, and what was painted before nobody has seen: the list comes in from here on.
-pub(crate) fn seen_from_now() {
-    let since = now();
-    COMING.with_borrow_mut(|c| c.1 = since);
-    FADE.with_borrow_mut(|f| if let Some(f) = f { (f.since, f.made) = (since, since) });
-}
-/// Its pictures go before the thread does.
-pub(crate) fn fade_over() { FADE.set(None); }
-
-/// Paints a frame of the coming in without asking the list. False: it has to paint itself.
-pub(crate) unsafe fn fade_paint(list: HWND) -> bool {
-    FADE.with_borrow(|f| {
-        let Some(f) = f.as_ref().filter(|f| f.list == list as isize) else { return false };
-        let mut cr: RECT = std::mem::zeroed();
-        GetClientRect(list, &mut cr);
-        let t = now().saturating_sub(f.since) as f32 / COME_MS;
-        let here = ST.with(|c| c.try_borrow().is_ok_and(|s| COMING.with_borrow(|c| c.0 == s.dir && c.1 == f.since)));
-        if t >= 1.0 || !here || now().saturating_sub(f.made) >= FRESH_MS || (cr.right, cr.bottom) != (f.r.right, f.r.bottom) || marquee_active(list) || EDIT_ROW.get() >= 0 { return false; }
-        let (w, h) = (f.clear.w, f.clear.h);
-        BitBlt(f.frame.dc, 0, 0, w, h, f.clear.dc, 0, 0, SRCCOPY);
-        veil(f.frame.dc, rc(0, 0, w, h), t);
-        let mut ps: PAINTSTRUCT = std::mem::zeroed();
-        let dc = BeginPaint(list, &mut ps);
-        BitBlt(dc, f.r.left, f.r.top, w, h, f.frame.dc, 0, 0, SRCCOPY);
-        EndPaint(list, &ps);
-        EASING.with_borrow_mut(|e| { e.clear(); e.push(-1) });
-        winrust_common::frames::next(list, ROW_TIMER);
-        true
-    })
-}
-
-/// The background over `r`, the thinner the closer `t` is to 1.
-unsafe fn veil(dc: HDC, r: RECT, t: f32) {
-    let one = CreateCompatibleDC(dc);
-    let bmp = CreateCompatibleBitmap(dc, 1, 1);
-    let old = SelectObject(one, bmp as _);
-    SetPixel(one, 0, 0, listbg());
-    let much = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: ((1.0 - t).powi(2) * 255.0) as u8, AlphaFormat: 0 };
-    GdiAlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, one, 0, 0, 1, 1, much);
-    SelectObject(one, old);
-    DeleteObject(bmp as _);
-    DeleteDC(one);
 }
 
 /// The next frame of what still moves in the list.
@@ -313,7 +227,6 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 SelectObject(dc, of);
             }
             draw_link_arrows(list, dc, cr, true);
-            come_in(list, dc, rc(0, top, cr.right, cr.bottom));
             if let Some(mr) = marquee_rect_for(list) {
                 draw_marquee(dc, rc(0, top, cr.right, cr.bottom), mr); // the drag box sits above the margins and the rows
             }

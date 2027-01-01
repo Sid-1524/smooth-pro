@@ -142,7 +142,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
             dirs.extend(pins::load(&[]));
             shellwin::register_resident(&dirs);
-            if !winrust_common::permanent::active() { classic::start(h); } // no window of Explorer comes up then
+            classic::start(h); // Windows can still create folder windows through its COM host in permanent mode.
         } else {
             listing::start(h);
         }
@@ -152,7 +152,7 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
 pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match wp {
             1 => { let n = ST.with_borrow(|st| st.tabs.len()); if (lp as usize) < n { tab_select(h, lp as usize); } }
-            2 => tab_close_at(h, lp as usize),
+            2 => if ST.with_borrow(|st| st.tabs.len()) == 1 { tab_close(h) } else { tab_close_at(h, lp as usize) },
             3 => { tab_new(); reload(h); }
             4 => nav(h, true),
             5 => nav(h, false),

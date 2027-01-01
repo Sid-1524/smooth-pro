@@ -49,6 +49,7 @@ pub enum Ev {
     /// The shell hook: code and window.
     Shell(u32, isize),
     Clipboard,
+    PhoneTransfer(usize, u32),
     Settings(u32),
     Display,
     /// Woke up from sleep.
@@ -439,6 +440,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m != 0 && m == smooth_platform::phone::transfer_message() => push(Ev::PhoneTransfer(w.0, l.0 as u32)),
             _ if m == above && above != 0 => {
                 if let Some(k) = smooth_platform::keys::Key::unpack(w.0, l.0) {
                     push(Ev::Above(k));
@@ -570,6 +572,7 @@ pub fn host() -> Result<(isize, ShellHook)> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(h, smooth_platform::phone::transfer_message(), MSGFLT_ALLOW, None);
         smooth_platform::clipboard::watch(id(h));
         Ok((id(h), ShellHook::start(id(h), IDS.get()[0])))
     }

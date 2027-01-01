@@ -24,7 +24,8 @@ pub use perf_view::{GLayout, GraphSpec};
 pub const ROW_H: f64 = 28.0;
 pub const NAV_W: f64 = 48.0;
 pub const NAV_W_OPEN: f64 = 220.0;
-pub const BAND_H: f64 = 52.0;
+// Windows Task Manager keeps search above the page title and its action bar.
+pub const BAND_H: f64 = 88.0;
 /// Минимальная ширина колонки при перетаскивании границы (логические px).
 pub const COL_MIN: f64 = 48.0;
 /// Максимальная ширина: дальше колонка просто уводит остальные за правый край.

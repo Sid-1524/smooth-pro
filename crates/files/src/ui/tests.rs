@@ -32,30 +32,28 @@ mod nav_tests {
         let item = |path: &str, glyph: &'static str| NavItem { title: path.into(), path: path.into(), glyph, cap: None, sec: None };
         NAV.with_borrow_mut(|n| *n = vec![
             item("", ""), // 0: Quick access heading
-            item(r"C:\Users\me", "\u{E80F}"), // 1: Home
-            item(r"C:\Desktop", "\u{E7F4}"), // 2: pin 0
-            item(r"C:\Downloads", "\u{E896}"), // 3: pin 1
-            item(FAVORITES, "\u{E70D}"), // 4: Favorites toggle
-            item(r"C:\Work", FAVORITE_GLYPH), // 5: fav 0
-            item(r"C:\Docs", FAVORITE_GLYPH), // 6: fav 1
-            item(r"C:\Art", FAVORITE_GLYPH), // 7: fav 2
+            item(r"C:\Desktop", "\u{E7F4}"), // 1: pin 0
+            item(r"C:\Downloads", "\u{E896}"), // 2: pin 1
+            item(FAVORITES, "\u{E70D}"), // 3: Favorites toggle
+            item(r"C:\Work", FAVORITE_GLYPH), // 4: fav 0
+            item(r"C:\Docs", FAVORITE_GLYPH), // 5: fav 1
+            item(r"C:\Art", FAVORITE_GLYPH), // 6: fav 2
         ]);
         PIN_COUNT.set(2);
         assert_eq!(drag_range(0), None);
-        assert_eq!(drag_range(1), None);
-        assert_eq!(drag_range(2), Some(2..4));
-        assert_eq!(drag_range(3), Some(2..4));
-        assert_eq!(drag_range(4), None);
-        assert_eq!(drag_range(5), Some(5..8));
-        assert_eq!(drag_range(7), Some(5..8));
+        assert_eq!(drag_range(1), Some(1..3));
+        assert_eq!(drag_range(2), Some(1..3));
+        assert_eq!(drag_range(3), None);
+        assert_eq!(drag_range(4), Some(4..7));
+        assert_eq!(drag_range(6), Some(4..7));
         // Gap 0 above first favorite, 1 between first and second, 3 below last
-        let y_fav0 = 8 + 38 + 34 * 4; // top padding + heading + Home + 2 pins + Favorites row
-        assert_eq!(drag_gap(y_fav0, 5..8), 0);
-        assert_eq!(drag_gap(y_fav0 + 17, 5..8), 1);
-        assert_eq!(drag_gap(y_fav0 + 34 * 3, 5..8), 3);
+        let y_fav0 = 8 + 38 + 34 * 3; // top padding + heading + 2 pins + Favorites row
+        assert_eq!(drag_gap(y_fav0, 4..7), 0);
+        assert_eq!(drag_gap(y_fav0 + 17, 4..7), 1);
+        assert_eq!(drag_gap(y_fav0 + 34 * 3, 4..7), 3);
         // Single favorite is not draggable
-        NAV.with_borrow_mut(|n| n.truncate(6));
-        assert_eq!(drag_range(5), None);
+        NAV.with_borrow_mut(|n| n.truncate(5));
+        assert_eq!(drag_range(4), None);
         NAV.with_borrow_mut(|n| n.clear());
         PIN_COUNT.set(0);
     }
@@ -489,49 +487,27 @@ mod new_button_tests {
     use super::*;
 
     #[test]
-    fn address_row_tracks_width_and_dpi() {
+    fn explorer_rows_remain_separate_and_clickable() {
         for dpi in [96, 120, 144, 192] {
             set_dpi(dpi);
-            for dir in [r"C:\Users", THIS_PC] {
-                ST.with_borrow_mut(|st| st.dir = PathBuf::from(dir));
-                let boundary = sc(1100);
-                for cw in [sc(520), sc(760), boundary - 1] {
-                    let l = layout(cw, 3);
-                    assert_eq!((l.pill.left, l.pill.right), (sc(12), cw - sc(12)));
-                    assert!(l.pill.top > l.search.bottom);
-                    assert_eq!(l.pill.bottom - l.pill.top, sc(36));
-                    assert_eq!(l.pill.bottom + sc(8), chrome_height(cw));
-                }
-                let wide = layout(boundary, 3);
-                assert_eq!(wide.pill.top, wide.search.top);
-                assert!(wide.pill.right < wide.search.left);
-                assert_eq!(chrome_height(boundary), sc(CHROME_H));
-            }
-        }
-        set_dpi(96);
-    }
-
-    #[test]
-    fn compact_toolbar_keeps_buttons_separate_and_clickable() {
-        ST.with_borrow_mut(|st| st.dir = PathBuf::from(r"C:\Users"));
-        for dpi in [96, 120, 144, 192] {
-            set_dpi(dpi);
-            for width in [150, 220, 260, 300, 340, 420, 449, 450, 760, 900, 980, 1099, 1100] {
+            ST.with_borrow_mut(|st| st.dir = PathBuf::from(r"C:\Users"));
+            for width in [150, 220, 300, 420, 700, 900, 1200] {
                 let cw = sc(width);
                 let l = layout(cw, 1);
-                assert!(l.more.right > l.more.left && l.back.right > l.back.left);
-                if width < 340 { assert_eq!(l.new.right, 0); }
-                for (i, r) in l.cmds.iter().enumerate() {
-                    assert!(r.left >= l.new.right.max(l.reload.right) && r.right < l.search.left);
-                    assert_eq!(hit(&l, (r.left + r.right) / 2, (r.top + r.bottom) / 2), CMD + i as i32);
-                }
-                let mut end = 0;
+                assert_eq!(chrome_height(cw), sc(CHROME_H));
                 for (key, r) in [(BACK, l.back), (FWD, l.fwd), (UP, l.up), (RELOAD, l.reload),
                     (NEW, l.new), (SEARCH, l.search), (VIEW, l.view), (SIDE, l.side), (MORE, l.more)] {
-                    if r.right == r.left { continue; }
-                    assert!(r.left >= end && r.right <= cw);
+                    if r.right <= r.left { continue; }
+                    assert!(r.left >= 0 && r.right <= cw);
                     assert_eq!(hit(&l, (r.left + r.right) / 2, (r.top + r.bottom) / 2), key);
-                    end = r.right;
+                }
+                if l.pill.right > l.pill.left && l.search.right > l.search.left {
+                    assert!(l.pill.right <= l.search.left);
+                    assert_eq!(l.pill.top, l.search.top);
+                }
+                for (i, r) in l.cmds.iter().enumerate() {
+                    assert!(r.top >= l.back.bottom && r.right <= l.more.left);
+                    assert_eq!(hit(&l, (r.left + r.right) / 2, (r.top + r.bottom) / 2), CMD + i as i32);
                 }
             }
         }
@@ -539,28 +515,20 @@ mod new_button_tests {
     }
 
     #[test]
-    fn new_button_sits_between_reload_and_the_command_buttons() {
+    fn folder_commands_are_below_the_address_bar() {
         set_dpi(96);
         ST.with_borrow_mut(|st| st.dir = PathBuf::from(r"C:\Users"));
         let l = layout(sc(900), 1);
-        assert!(l.new.right > l.new.left, "the New button is shown in a folder");
-        assert!(l.new.left >= l.reload.right);
+        assert!(l.new.right > l.new.left && l.new.top >= l.pill.bottom);
         assert_eq!(l.cmds.len(), CMD_GLYPHS.len());
         assert!(l.new.right <= l.cmds[0].left);
         assert!(l.cmds.windows(2).all(|p| p[0].right <= p[1].left));
-        assert!(l.cmds[6].right < l.search.left && l.pill.top > l.search.bottom);
-        assert!(l.pill.right - l.pill.left >= sc(120), "the address pill keeps a usable width");
-        let wide = layout(sc(770), 1);
-        assert_eq!(wide.cmds.len(), 7, "all commands fit above the address row");
-        assert!(wide.cmds[6].right < wide.search.left && wide.pill.top > wide.search.bottom);
-        let narrow = layout(sc(700), 1);
-        assert!(narrow.cmds.len() >= 5 && narrow.new.right > narrow.new.left);
-        assert!(narrow.pill.top > narrow.new.bottom);
         ST.with_borrow_mut(|st| st.dir = PathBuf::from(THIS_PC));
         let pc = layout(sc(1000), 1);
         assert!(pc.cmds.is_empty());
-        assert_eq!((pc.new.left, pc.new.right), (0, 0), "no New button in This PC");
+        assert_eq!((pc.new.left, pc.new.right), (0, 0));
     }
+
 }
 
 #[cfg(test)]

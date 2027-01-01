@@ -15,8 +15,8 @@ enum Wish {
     Select(String),
     /// A file, an address, or a place that is no folder.
     Open(String),
-    /// Explorer as a helper of Windows for something that needs no window.
-    Nothing,
+    /// A Windows Explorer operation that requires the real Explorer process.
+    Real,
 }
 
 /// The next word, which may be in quotes, and what comes after it.
@@ -53,7 +53,7 @@ fn read(rest: &str) -> Wish {
         let after = r[end..].trim_start_matches([',', ' ']);
         match flag.as_str() {
             "select" => select = true,
-            "factory" | "embedding" | "idlist" => return Wish::Nothing,
+            "factory" | "embedding" | "idlist" => return Wish::Real,
             _ => {}
         }
         // `/root` and `/e` without a place, `/n`, `/separate`, `/nouaccheck`: how, not what.
@@ -100,7 +100,7 @@ pub fn asked() {
             Some(Place::Computer) => drop(ours(FILES)),
             None => open(&what),
         },
-        Wish::Nothing => {}
+        Wish::Real => { real(rest); }
     }
 }
 /// How many of us stand before this one. Programs hand it on for as long as they run, so it counts for a moment only.
@@ -176,8 +176,8 @@ mod tests {
         assert_eq!(wish(r#""D:\""#), folder(r"D:\"));
         assert_eq!(wish(r"D:"), folder(r"D:\"));
         assert_eq!(wish(r"\\server\share\"), folder(r"\\server\share"));
-        assert_eq!(wish(r"/factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding"), Wish::Nothing);
-        assert_eq!(wish("-Embedding"), Wish::Nothing);
+        assert_eq!(wish(r"/factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding"), Wish::Real);
+        assert_eq!(wish("-Embedding"), Wish::Real);
         assert_eq!(wish("/NOUACCHECK"), Wish::Files);
         for a in ["https://example.com/a?b=c,d", "ms-settings:display", r"shell:AppsFolder\X!App", "::{645FF040-5081-101B-9F08-00AA002F954E}"] {
             assert_eq!(wish(a), Wish::Open(a.into()));

@@ -10,7 +10,7 @@ use smooth_core::{rect, Rect};
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
 pub fn bar_depth(st: &State) -> f32 {
-    bar::PILL_H + f32::from(st.cfg.bar.edge_gap)
+    bar::PILL_H.max(bar::rest_height(st)) + f32::from(st.cfg.bar.edge_gap)
 }
 
 /// The full strip that maximised windows leave clear.
@@ -31,7 +31,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let slot = bar::app_slot(st);
     let extras = bar::app_extras_width(st);
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| {
+            let w = grown.filter(|g| g.0 == i.kind).map_or(i.w, |g| g.1.0.max(i.w));
+            w + GAP
+        }).sum();
         let (least, room) = (10.0 + slot + extras, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
@@ -58,26 +61,60 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     });
     if let Some((i, s)) = grown {
         // Keep the panel centered on its own pill, unless the edge of the screen prevents it.
-        placed = grow(&placed, i, s.0, 0.5, ctx.w, GAP, MARGIN);
+        placed = grow_keeping_fixed(&items, &placed, i, s.0, ctx.w);
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
     let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let edge = f32::from(st.cfg.bar.edge_gap) + bar::PILL_H / 2.0;
+    let rest = bar::rest_height(st);
+    let edge = f32::from(st.cfg.bar.edge_gap) + rest / 2.0;
     let line = if bottom { ctx.h - edge } else { edge };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if matches!(p.kind, Island::Pill | Island::Apps | Island::Notifications) => bar::size(st, sh, *ctx, p.kind).1,
-            _ => bar::H,
+            _ => rest,
         };
         // A taller pill, with a notification, keeps to the edge of its neighbours.
-        let rest = if p.kind == Island::Pill && h > rest && grown.is_none_or(|g| g.0 != p.kind) { bar::H } else { rest };
         // Panels grow away from the edge.
         (p.kind, rect(p.x, if bottom { line + rest / 2.0 - h } else { line - rest / 2.0 }, p.w, h))
     };
     placed.into_iter().map(place).collect()
+}
+
+/// When an expanded panel crowds the row, keep the Start/apps pill and other
+/// essential islands visible before optional widgets. Preserve the panel's
+/// normal anchor whenever everything already fits.
+fn grow_keeping_fixed(items: &[Item<Island>], initial: &[Placed<Island>], who: Island, width: f32, screen: f32) -> Vec<Placed<Island>> {
+    let mut remaining = items.to_vec();
+    let mut base = initial.to_vec();
+    loop {
+        let result = grow(&base, who, width, 0.5, screen, GAP, MARGIN);
+        let missing = remaining.iter().find(|item| item.kind.fixed() && !result.iter().any(|p| p.kind == item.kind)).map(|item| item.kind);
+        let Some(missing) = missing else { return result };
+        let target = remaining.iter().position(|item| item.kind == who).unwrap_or(0);
+        let side = remaining.iter().position(|item| item.kind == missing).unwrap_or(target) < target;
+        let candidate = remaining.iter().enumerate()
+            .filter(|(_, item)| !item.kind.fixed() && item.kind != who)
+            .max_by_key(|(idx, _)| ((*idx < target) == side, idx.abs_diff(target)))
+            .map(|(idx, _)| idx);
+        if let Some(idx) = candidate {
+            remaining.remove(idx);
+            base = row(&remaining, screen, GAP);
+            continue;
+        }
+        // No optional widgets remain. Shift the grown panel only as far as
+        // needed to keep both sides visible, if the fixed islands fit at all.
+        let Some(at) = base.iter().position(|p| p.kind == who) else { return result };
+        let left: f32 = base[..at].iter().map(|p| p.w + GAP).sum();
+        let right: f32 = base[at + 1..].iter().map(|p| p.w + GAP).sum();
+        let min = MARGIN + left;
+        let max = screen - MARGIN - width - right;
+        if min > max { return result; }
+        let x = (base[at].x + (base[at].w - width) * 0.5).clamp(min, max);
+        base[at].x = x - (base[at].w - width) * 0.5;
+        return grow(&base, who, width, 0.5, screen, GAP, MARGIN);
+    }
 }
 
 /// Keep the whole row clear, even when a notification makes the pill taller.
@@ -129,6 +166,29 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn resting_pills_keep_their_shared_edge_and_main_pill_size() {
+        let sh = shared();
+        for edge in [Edge::Top, Edge::Bottom] {
+            for (size, height) in [(smooth_core::config::Size::Small, 40.0), (smooth_core::config::Size::Normal, 46.0), (smooth_core::config::Size::Large, 46.0)] {
+              for desktop_expand in [false, true] {
+                let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                st.cfg.bar.edge = edge;
+                st.cfg.general.size = size;
+                st.cfg.bar.desktop_expand = desktop_expand;
+                let placed = islands(&st, &sh, &mut ctx, None);
+                let first = placed.first().unwrap().1;
+                for (kind, r) in placed {
+                    assert_eq!(r.h, if kind == Island::Pill { bar::PILL_H } else { height }, "{kind:?}");
+                    match edge {
+                        Edge::Bottom => assert_eq!(r.bottom(), first.bottom(), "{kind:?}"),
+                        Edge::Top => assert_eq!(r.y, first.y, "{kind:?}"),
+                    }
+                }
+              }
+            }
+        }
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
@@ -228,7 +288,7 @@ mod tests {
             let r = popover(&st, ctx, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
-            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);
+            assert_eq!(r.bottom(), ctx.h - MARGIN - bar::rest_height(&st) - 10.0);
         }
     }
     #[test]
@@ -257,6 +317,39 @@ mod tests {
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
     }
+    #[test]
+    fn growing_memory_keeps_start_and_apps_visible() {
+        let items = [
+            Item { kind: Island::Apps, w: 360.0 },
+            Item { kind: Island::Github, w: 170.0 },
+            Item { kind: Island::Memory, w: 100.0 },
+            Item { kind: Island::Pill, w: 250.0 },
+            Item { kind: Island::Status, w: 190.0 },
+        ];
+        let screen = 1200.0;
+        let before = row(&items, screen, GAP);
+        let after = grow_keeping_fixed(&items, &before, Island::Memory, 340.0, screen);
+        for required in [Island::Apps, Island::Pill, Island::Status, Island::Memory] {
+            assert!(after.iter().any(|p| p.kind == required), "missing {required:?}: {after:?}");
+        }
+        assert!(after.iter().all(|p| p.x >= MARGIN && p.x + p.w <= screen - MARGIN));
+        assert!(after.windows(2).all(|p| p[0].x + p[0].w + GAP <= p[1].x));
+    }
+
+    #[test]
+    fn expanded_memory_preserves_apps_with_many_open_windows() {
+        let sh = shared();
+        for screen_width in [1024.0, 1366.0, 1536.0, 1920.0] {
+            let (mut ctx, mut st) = screen(screen_width, 900.0);
+            st.cfg.bar.order = vec![Island::Apps, Island::Github, Island::Memory, Island::Pill, Island::ScreenTime, Island::Ai, Island::Network, Island::Status];
+            st.tasks = (0..20).map(|i| smooth_core::tasks::Task { id: format!("test:{i}"), windows: vec![i + 1], pinned: false }).collect();
+            let laid_out = islands(&st, &sh, &mut ctx, Some((Island::Memory, (340.0, 500.0))));
+            for required in [Island::Apps, Island::Memory, Island::Pill, Island::Status] {
+                assert!(laid_out.iter().any(|(island, _)| *island == required), "{required:?} missing at {screen_width}: {laid_out:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
         let sh = shared();

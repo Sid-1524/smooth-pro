@@ -14,6 +14,7 @@ static OWNER: AtomicIsize = AtomicIsize::new(0);
 thread_local! {
     static PENDING: RefCell<Vec<(isize, Instant)>> = const { RefCell::new(Vec::new()) };
     static KEPT: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) }; // given back: showing them again is not a new window
+    static TRANSPARENT: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Explorer selects the `/select` file a moment after its window shows: a window still without a selection then is a plain folder.
@@ -26,14 +27,17 @@ const CLOSE_WAIT: Duration = Duration::from_secs(3);
 /// Starts watching (the desktop process, on its UI thread: the hook calls back through its message loop). Only when
 /// the file manager stands in for Explorer (ReplaceExplorer): next to Explorer its windows are left alone.
 pub fn start(owner: HWND) {
-    if winrust_common::replacement_file_manager().is_none() {
+    if !winrust_common::permanent::active() && winrust_common::replacement_file_manager().is_none() {
         return;
     }
     OWNER.store(owner as isize, Relaxed);
-    unsafe { SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, std::ptr::null_mut(), Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+    // CREATE is delivered before SHOW in the usual case. Make the new window transparent until
+    // SHOW can hide it; hiding only at SHOW lets Explorer paint a frame first.
+    unsafe { SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, std::ptr::null_mut(), Some(shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
 }
 
-unsafe extern "system" fn shown(_: HWINEVENTHOOK, _: u32, hwnd: HWND, obj: i32, child: i32, _: u32, _: u32) {
+unsafe extern "system" fn shown(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if event != EVENT_OBJECT_CREATE && event != EVENT_OBJECT_SHOW { return; }
     if obj != OBJID_WINDOW || child != 0 || !is_explorer_window(hwnd) {
         return;
     }
@@ -41,10 +45,33 @@ unsafe extern "system" fn shown(_: HWINEVENTHOOK, _: u32, hwnd: HWND, obj: i32, 
     if KEPT.with_borrow_mut(|k| { k.retain(|&w| unsafe { IsWindow(w as HWND) } != 0); k.contains(&h) }) {
         return;
     }
+    if event == EVENT_OBJECT_CREATE {
+        if make_transparent(hwnd) {
+            TRANSPARENT.with_borrow_mut(|t| { t.retain(|&w| unsafe { IsWindow(w as HWND) } != 0); t.push(h); });
+        }
+        return;
+    }
     unsafe {
         ShowWindow(hwnd, SW_HIDE);
         PENDING.with_borrow_mut(|p| if !p.iter().any(|&(w, _)| w == h) { p.push((h, Instant::now())) });
         SetTimer(OWNER.load(Relaxed) as HWND, TIMER, 50, None);
+    }
+}
+
+fn make_transparent(hwnd: HWND) -> bool {
+    // Do not change windows that already use layering: their opacity belongs to their owner.
+    let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if style & WS_EX_LAYERED != 0 { return false; }
+    unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_LAYERED) as i32); }
+    if unsafe { SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA) } != 0 { return true; }
+    unsafe { SetWindowLongW(hwnd, GWL_EXSTYLE, style as i32); }
+    false
+}
+
+fn restore_opacity(hwnd: HWND) {
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_LAYERED) as i32);
     }
 }
 
@@ -96,6 +123,9 @@ pub(crate) fn open_args(dir: &std::path::Path, file: Option<&std::path::Path>) -
 
 fn give_back(h: isize) {
     KEPT.with_borrow_mut(|k| k.push(h));
+    if TRANSPARENT.with_borrow_mut(|t| t.iter().position(|&w| w == h).map(|i| t.swap_remove(i)).is_some()) {
+        restore_opacity(h as HWND);
+    }
     unsafe { ShowWindow(h as HWND, SW_SHOW) };
 }
 
@@ -177,7 +207,7 @@ pub fn tick() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::open_args;
+    use super::{make_transparent, open_args, restore_opacity};
     use std::path::Path;
 
     #[test]
@@ -185,5 +215,21 @@ mod tests {
         assert_eq!(open_args(Path::new(r"C:\Windows\System32\drivers\etc"), Some(Path::new(r"C:\Windows\System32\drivers\etc\services"))), r#"/select,"C:\Windows\System32\drivers\etc\services""#);
         assert_eq!(open_args(Path::new(r"D:\Mes jeux"), None), r#""D:\Mes jeux""#);
         assert_eq!(open_args(Path::new(r"C:\"), None), r#""C:\\""#); // read back as C:\ , not C:"
+    }
+
+    #[test]
+    fn transparent_window_can_be_restored() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        unsafe {
+            let h = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 1, 1, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+            assert!(!h.is_null());
+            assert!(make_transparent(h));
+            assert_ne!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED, 0);
+            assert!(!make_transparent(h)); // do not take ownership of someone else's layered window
+            restore_opacity(h);
+            assert_eq!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_LAYERED, 0);
+            DestroyWindow(h);
+        }
     }
 }

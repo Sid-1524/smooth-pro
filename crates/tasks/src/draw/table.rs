@@ -22,18 +22,20 @@ impl App {
         g.fill(lay.nav, th.nav);
         let lit = motion::glow("menu", ui.hit == Hit::NavToggle, lay.nav_toggle);
         if lit > 0.0 {
-            g.soft(lay.nav_toggle.inset(g.px(4.0)), g.px(12.0), th.nav.lerp(th.sel, lit));
+            g.soft(lay.nav_toggle.inset(g.px(4.0)), g.px(6.0), th.nav.lerp(th.sel, lit));
         }
         g.glyph(lay.nav_toggle, '\u{E700}', th.text, false);
         // one highlight glides after the pointer, and the marker to the page that was chosen
         let pill = |r: &R| R::new(r.l + g.px(4.0), r.t + g.px(2.0), r.r - g.px(4.0), r.b - g.px(1.0));
         let over = lay.nav_items.iter().enumerate().find(|(i, _)| ui.hit == Hit::Nav(*i)).map(|(_, r)| pill(r));
         if let (Some((top, lit)), Some(first)) = (motion::follow("pages", over.map(|r| r.t as f32), lay.nav), lay.nav_items.first().map(pill)) {
-            g.soft_at(first, top, top + first.h() as f32, g.px(12.0), th.nav.lerp(th.sel, lit * 0.6));
+            g.soft_at(first, top, top + first.h() as f32, g.px(6.0), th.nav.lerp(th.sel, lit * 0.6));
         }
         if let Some(at) = NAV.iter().position(|n| n.0 == ui.page).and_then(|i| lay.nav_items.get(i)).map(pill) {
             let (top, bottom) = motion::marker("page marker", at.t as f32, at.b as f32, lay.nav);
-            g.soft_at(at, top, bottom, g.px(12.0), th.sel);
+            g.soft_at(at, top, bottom, g.px(6.0), th.sel);
+            let mid = ((top + bottom) / 2.0).round() as i32;
+            g.round(R::new(at.l + g.px(2.0), mid - g.px(8.0), at.l + g.px(5.0), mid + g.px(8.0)), g.px(2.0), Some(th.accent), None);
         }
         // the names fade in while the bar gets wider
         let (narrow, wide) = (g.px(NAV_W), g.px(NAV_W_OPEN));
@@ -59,7 +61,7 @@ impl App {
         g.fill(lay.band, th.bg);
         g.text(lay.title, page_title(ui.page), Font::Title, th.text);
         if ui.page_has_search() {
-            g.soft(lay.search, g.px(12.0), th.panel);
+            g.round(lay.search, g.px(5.0), Some(th.panel), Some(th.border));
             g.glyph(R::new(lay.search.r - g.px(32.0), lay.search.t, lay.search.r - g.px(4.0), lay.search.b), '\u{E721}', th.dim, true);
         }
         for (r, btn, label, glyph) in &lay.buttons {
@@ -67,7 +69,7 @@ impl App {
             let hov = enabled && ui.hit == Hit::Button(*btn);
             let lit = motion::glow(("button", *btn as usize), hov, *r);
             if lit > 0.0 {
-                g.soft(*r, g.px(12.0), th.bg.lerp(th.sel, lit));
+                g.soft(*r, g.px(5.0), th.bg.lerp(th.sel, lit));
             }
             let c = if enabled { th.text } else { th.dim.lerp(th.bg, 0.35) };
             // Centre the visible glyph and caption together at each DPI.

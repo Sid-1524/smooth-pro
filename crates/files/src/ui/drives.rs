@@ -318,7 +318,7 @@ pub(crate) fn drive_info(root: &str) -> Option<(String, &'static str, Option<(u6
 
 /// Classify from the sidebar's inventory without asking the filesystem again.
 pub(crate) fn known_local_drive(letter: u8) -> bool {
-    DRIVES.with_borrow(|drives| drives.iter().any(|d| d.root.as_bytes()[0].eq_ignore_ascii_case(&letter) && d.icon != SIID_DRIVENET))
+    DRIVES.with_borrow(|drives| drives.iter().any(|d| d.root.len() == 3 && d.root.as_bytes()[0].eq_ignore_ascii_case(&letter) && d.icon != SIID_DRIVENET))
 }
 
 pub fn drive_text(root: &str, column: i32) -> String {
@@ -373,6 +373,7 @@ mod share_title_tests {
 #[cfg(test)]
 mod capacity_tests {
     use super::{Drive, update_capacity};
+
 
     fn drive(root: &str, cap: Option<(u64, u64)>) -> Drive {
         Drive { root: root.into(), title: String::new(), kind: "", cap, icon: 0, sys: -1 }

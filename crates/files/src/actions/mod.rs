@@ -3,11 +3,6 @@
 
 use super::*;
 
-/// Copy selected items to a phone using the Windows file operation.
-pub(crate) fn send_to_phone(h: HWND, paths: &[PathBuf], destination: PathBuf) {
-    shell_transfer::start_fileop(h, false, paths.to_vec(), destination, 0, AfterTransfer::Refresh, None);
-}
-
 /// Our own tools installed by the launcher (photoview): the exe in Program Files, None when not installed.
 pub(super) fn tool(name: &str) -> Option<PathBuf> {
     let p = PathBuf::from(env::var_os("ProgramFiles")?).join(name).join(format!("{name}.exe"));
