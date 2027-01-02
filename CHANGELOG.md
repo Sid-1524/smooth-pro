@@ -1,5 +1,10 @@
 # Changes
 
+## 1.4.0
+
+- Let the Update button check, download, and restart into the new version with one click and no prompt.
+- Keep automatic background updates on their existing idle schedule.
+
 ## 1.3.0
 
 - Restore automatic updates after the repository was renamed to Smooth Meridian.

@@ -288,6 +288,8 @@ pub struct App {
     /// The new version, and whether somebody asked for it.
     release: Option<Release>,
     asked: bool,
+    /// An explicit Update button click should install as soon as the download is ready.
+    install_when_ready: bool,
     quit: bool,
 }
 
@@ -417,6 +419,7 @@ impl App {
             memory: Memory::default(),
             release: None,
             asked: false,
+            install_when_ready: false,
             quit: false,
         };
         a.tidy();
@@ -1247,7 +1250,11 @@ impl App {
             Msg::Fetched(done) => {
                 st.update = done.map_or_else(Stage::Failed, Stage::Ready);
                 self.dirty |= topic::VIEW;
-                self.after(Tick::Swap, 0);
+                if crate::update::install_after_fetch(&mut self.install_when_ready, &st.update) {
+                    self.swap();
+                } else {
+                    self.after(Tick::Swap, 0);
+                }
             }
             Msg::Swapped(Ok(())) => self.quit(),
             Msg::Permanent(done) => self.permanent_done(done),
@@ -2709,14 +2716,25 @@ impl App {
                 Stage::Silence
             }
         };
+        if !matches!(self.st.update, Stage::Fetching(_)) {
+            self.install_when_ready = false;
+        }
         self.dirty |= topic::VIEW;
     }
-    /// The button in the settings.
+    /// An explicit click installs a ready update, or installs after checking and downloading it.
     pub fn update_now(&mut self) {
-        if matches!(self.st.update, Stage::Ready(_)) {
-            self.swap();
-        } else {
-            self.look_for_update(true);
+        match self.st.update {
+            Stage::Ready(_) => self.swap(),
+            Stage::Fetching(_) => self.install_when_ready = true,
+            Stage::Looking => {
+                self.install_when_ready = true;
+                self.asked = true;
+            }
+            Stage::Swapping => {}
+            _ => {
+                self.install_when_ready = true;
+                self.look_for_update(true);
+            }
         }
     }
     /// The bar is gone for a moment while the versions change places. Nobody should have to see that.

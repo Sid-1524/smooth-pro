@@ -646,8 +646,8 @@ fn rows(l: &mut List, p: Page) {
             l.section(smooth_core::DISPLAY_APP);
             let version = format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"));
             l.note(&version);
-            l.toggle("Automatic updates", "Download releases from Sid-1524/smooth-pro and install them when you are away", cfg.general.updates, |c| c.general.updates ^= true);
-            l.button("Updates", &st.update.text(cfg.general.updates), "Check now", Act::Update);
+            l.toggle("Automatic updates", "Download releases from Sid-1524/smooth-meridian and install them when you are away", cfg.general.updates, |c| c.general.updates ^= true);
+            l.button("Updates", &st.update.text(cfg.general.updates), "Check and update", Act::Update);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             if !st.permanent.fixed() {
                 l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);

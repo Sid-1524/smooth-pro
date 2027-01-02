@@ -55,6 +55,11 @@ impl Stage {
     }
 }
 
+/// A manual request applies a successful download immediately; failures only clear the request.
+pub fn install_after_fetch(requested: &mut bool, stage: &Stage) -> bool {
+    std::mem::take(requested) && matches!(stage, Stage::Ready(_))
+}
+
 /// What is remembered between two runs.
 pub fn memory_file() -> PathBuf {
     crate::app::file("update.json")
@@ -248,6 +253,17 @@ mod tests {
     }
     fn release(b: &[u8]) -> Release {
         Release { version: Version(9, 9, 9), url: String::new(), size: b.len() as u64, sum: sha256(b) }
+    }
+
+    #[test]
+    fn manual_install_waits_for_a_successful_download() {
+        let mut requested = true;
+        assert!(!install_after_fetch(&mut requested, &Stage::Failed("network error".into())));
+        assert!(!requested);
+        assert!(!install_after_fetch(&mut requested, &Stage::Ready(Version(1, 4, 0))));
+        requested = true;
+        assert!(install_after_fetch(&mut requested, &Stage::Ready(Version(1, 4, 0))));
+        assert!(!requested);
     }
     #[test]
     fn names_of_the_files() {
