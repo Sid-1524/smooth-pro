@@ -189,6 +189,15 @@ pub fn run() {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(desk::defview_proc), hInstance: inst, lpszClassName: w("SHELLDLL_DefView").as_ptr(), ..std::mem::zeroed() });
             let (vx, vy, vw, vh) = virt(); // every monitor: the wallpaper reaches the secondary ones too (#67)
             let d = CreateWindowExW(WS_EX_TOOLWINDOW, pm.as_ptr(), w("rs-desktop").as_ptr(), WS_POPUP, vx, vy, vw, vh, 0 as _, 0 as _, inst, ptr::null());
+            if !d.is_null() {
+                // This window paints the wallpaper. Keep it visible while DWM peeks at an app,
+                // otherwise the real desktop also fades and the screen behind the preview is black.
+                let on: i32 = 1;
+                let _ = windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+                    d, windows_sys::Win32::Graphics::Dwm::DWMWA_EXCLUDED_FROM_PEEK as u32,
+                    &on as *const _ as _, std::mem::size_of_val(&on) as u32,
+                );
+            }
             SetWindowPos(d, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ptr::null_mut()
         } else if on_desk {

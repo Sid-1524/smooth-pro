@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Keep the desktop visible behind a window when hovering over its taskbar preview.
+
 ## 1.4.0
 
 - Let the Update button check, download, and restart into the new version with one click and no prompt.
