@@ -1,5 +1,10 @@
 # Changes
 
+## 1.2.1
+
+- Keep Start and all apps available in the expanded apps pill when the bar overflows.
+- Allow the expanded apps list to scroll when it is taller than the screen.
+
 ## 1.2.0
 
 - Rename this fork to Smooth Meridian in its settings, welcome screen, executable metadata, and documentation.

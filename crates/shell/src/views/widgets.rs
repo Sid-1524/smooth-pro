@@ -90,13 +90,17 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
-                let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                apps_size(st.tasks_on(ctx.monitor).len(), max)
             }
             _ => (300.0, 200.0),
         },
         _ => (300.0, 200.0),
     }
+}
+
+fn apps_size(tasks: usize, max: f32) -> (f32, f32) {
+    let cells = tasks + 1; // Start remains available when the bar expands.
+    (cells.min(5) as f32 * 84.0 + 24.0, (cells.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
 }
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
@@ -261,20 +265,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
-            }
+            // The expanded pill replaces the bar, so show every app and Start.  In
+            // particular, never slice by ctx.apps: that count can change as the bar
+            // is laid out, leaving an open overflow panel with no contents.
+            let cells = st.tasks_on(ui.ctx.monitor).len() + 1;
+            ui.out.body = Some((ui.p.area().inset(12.0, 12.0), cells.div_ceil(5) as f32 * 86.0));
         }
         _ => {}
     }
@@ -643,6 +638,32 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Apps) {
+        let start = rect(0.0, 0.0, 84.0, 86.0).inset(2.0, 2.0);
+        let s = ui.spot(start, tr("Start"), 14.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::Power));
+        // Use the same four-pane mark as the Start button in the bar.
+        for row in 0..2 {
+            for col in 0..2 {
+                ui.p.fill(rect(start.cx() - 15.0 + col as f32 * 16.0, start.y + 14.0 + row as f32 * 16.0, 14.0, 14.0), 4.0, c.accent);
+            }
+        }
+        ui.center(tr("Start"), rect(start.x + 4.0, start.bottom() - 26.0, start.w - 8.0, 18.0), 11.5, 400, c.text);
+        for (index, t) in st.tasks_on(ui.ctx.monitor).iter().enumerate() {
+            let n = index + 1;
+            let r = rect((n % 5) as f32 * 84.0, (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
+            let name = st.app_name(&t.id);
+            let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
+            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+            ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+            ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+            if !t.windows.is_empty() {
+                let col = if st.alert(t) { c.warn } else { c.accent };
+                ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+            }
+        }
+        return;
+    }
     if *w == What::Widget(Island::Notifications) {
         let sh = ui.p.shared();
         for n in &st.notes {
@@ -777,6 +798,14 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn expanded_apps_always_has_start_and_room_for_every_app() {
+        assert_eq!(apps_size(0, 1000.0), (108.0, 110.0));
+        assert_eq!(apps_size(4, 1000.0), (444.0, 110.0));
+        assert_eq!(apps_size(5, 1000.0), (444.0, 196.0));
+        assert_eq!(apps_size(40, 300.0), (444.0, 300.0));
     }
 
     #[test]
