@@ -4,6 +4,8 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
+use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::*;
@@ -56,6 +58,8 @@ pub fn watch(h: isize) {
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;
+/// Avoid trying to keep arbitrarily large or corrupt clipboard blocks in memory.
+const MAX_CLIP_BYTES: usize = 128 * 1024 * 1024;
 /// Nor are more files than this. A part of them would look like all, and long lists take Windows ever longer.
 const MOST_FILES: u32 = 2_000;
 /// The name under which programs leave a picture as a PNG file.
@@ -65,22 +69,32 @@ const PNG: PCWSTR = w!("PNG");
 /// # Safety
 /// `g` must be a live handle.
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
-    let b = unsafe { copy(g) }?;
+    let b = unsafe { copy(g, LONGEST * 4 + 2) }?;
     let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
     (!t.trim().is_empty() && t.len() < LONGEST).then_some(t)
 }
 fn bytes(format: u32) -> Option<Vec<u8>> {
-    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
+    unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0), MAX_CLIP_BYTES) }
 }
-unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
+// ReadProcessMemory reports an invalid or partially inaccessible clipboard block as
+// an error instead of allowing an access violation to terminate the shell.
+unsafe fn read_block(p: *const u8, len: usize) -> Option<Vec<u8>> {
+    if p.is_null() || len == 0 || len > MAX_CLIP_BYTES { return None; }
+    let mut bytes = vec![0; len];
+    let mut copied = 0;
+    let result = unsafe { ReadProcessMemory(GetCurrentProcess(), p.cast(), bytes.as_mut_ptr().cast(), len, Some(&mut copied)) };
+    (result.is_ok() && copied == len).then_some(bytes)
+}
+
+unsafe fn copy(g: HGLOBAL, limit: usize) -> Option<Vec<u8>> {
     unsafe {
+        let size = GlobalSize(g);
+        if size == 0 || size > limit || size > MAX_CLIP_BYTES { return None; }
         let p = GlobalLock(g) as *const u8;
-        if p.is_null() {
-            return None;
-        }
-        let v = std::slice::from_raw_parts(p, GlobalSize(g)).to_vec();
+        if p.is_null() { return None; }
+        let result = read_block(p, size);
         let _ = GlobalUnlock(g);
-        Some(v)
+        result
     }
 }
 
@@ -275,6 +289,23 @@ pub fn write(owner: isize, c: &Clip) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inaccessible_or_partial_clipboard_memory_is_rejected() {
+        use windows::Win32::System::Memory::{VirtualAlloc, VirtualFree, VirtualProtect, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE};
+        unsafe {
+            let source = [1u8, 2, 3, 4];
+            assert_eq!(read_block(source.as_ptr(), source.len()), Some(source.to_vec()));
+            assert_eq!(read_block(1usize as *const u8, 8), None);
+            assert_eq!(read_block(source.as_ptr(), MAX_CLIP_BYTES + 1), None);
+            let p = VirtualAlloc(None, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).cast::<u8>();
+            assert!(!p.is_null());
+            let mut old = PAGE_READWRITE;
+            assert!(VirtualProtect(p.add(4096).cast(), 4096, PAGE_NOACCESS, &mut old).is_ok());
+            assert_eq!(read_block(p, 8192), None);
+            assert!(VirtualFree(p.cast(), 0, MEM_RELEASE).is_ok());
+        }
+    }
+
     #[test]
     fn transparent_pictures_lie_on_white() {
         // Clear, half red (premultiplied), solid blue, above a row of black.

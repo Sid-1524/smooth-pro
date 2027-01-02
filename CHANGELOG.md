@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevent unreadable clipboard blocks from crashing Smooth and triggering desktop recovery.
+
 - Group notifications into compact expandable app stacks, add read tracking and a choice of notification shortcuts.
 
 - Recognize three-finger taps as middle-clicks over other apps in standalone shell mode.
