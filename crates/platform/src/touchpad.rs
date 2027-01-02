@@ -1,5 +1,5 @@
-//! Three- and four-finger precision-touchpad swipes for the standalone shell.
-//! Raw reports stay on this thread; only a recognized direction leaves it.
+//! Three- and four-finger precision-touchpad gestures for the standalone shell.
+//! Raw contacts stay on this thread; only recognized gestures leave it.
 use crate::Post;
 use std::{cell::RefCell, collections::HashMap, mem::{offset_of, size_of}, ptr::null_mut, sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, time::{Duration, Instant}};
 use windows_sys::Win32::Devices::HumanInterfaceDevice::*;
@@ -28,9 +28,11 @@ pub enum Direction { Left, Right, Up, Down }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Swipe { pub fingers: u8, pub direction: Direction }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gesture { Swipe(Swipe), Step(i32), Lift }
+pub enum Gesture { Swipe(Swipe), Step(i32), Lift, ThreeFingerTap }
 /// Keep the same source through the whole gesture even if opening the switcher changes focus.
 fn forward_raw(gesture: Gesture, ignore: &mut bool, controller: bool, own_foreground: bool) -> bool {
+    // The foreground controller already handles its own three-finger actions.
+    if gesture == Gesture::ThreeFingerTap { return !(controller && own_foreground); }
     if matches!(gesture, Gesture::Swipe(_)) { *ignore = controller && own_foreground; }
     let forward = !*ignore;
     if gesture == Gesture::Lift { *ignore = false; }
@@ -46,6 +48,9 @@ struct Recognizer {
     fired: bool,
     active: Option<(Direction, f32)>,
     last: Option<Instant>,
+    tap: Option<(Instant, Vec<Contact>)>,
+    tap_rejected: bool,
+    most: usize,
 }
 impl Recognizer {
     fn frame(&mut self, contacts: &[Contact], now: Instant) -> Option<Gesture> {
@@ -54,13 +59,39 @@ impl Recognizer {
         down.dedup_by_key(|c| c.id);
         let gap = self.last.is_some_and(|t| now.duration_since(t) >= Duration::from_millis(750));
         self.last = Some(now);
+        self.most = self.most.max(down.len());
         if down.len() < 3 {
             let lifted = self.active.take().is_some();
-            if down.is_empty() { self.start = None; self.fired = false; }
-            return lifted.then_some(Gesture::Lift);
+            let tap = !lifted && !self.fired && !self.tap_rejected && self.most == 3
+                && self.tap.take().is_some_and(|(at, initial)| {
+                    now.duration_since(at) <= Duration::from_millis(300)
+                        && down.iter().all(|c| initial.iter().any(|a| a.id == c.id && (a.x - c.x).hypot(a.y - c.y) <= 0.035))
+                });
+            if tap { self.fired = true; }
+            // A partial lift ends the tap attempt; a finger joining again is not a new tap.
+            if self.most >= 3 { self.tap = None; self.tap_rejected = true; }
+            if down.is_empty() {
+                self.start = None;
+                self.fired = false;
+                self.tap = None;
+                self.tap_rejected = false;
+                self.most = 0;
+            }
+            return if lifted { Some(Gesture::Lift) } else if tap { Some(Gesture::ThreeFingerTap) } else { None };
         }
-        if gap && self.active.is_none() { self.start = None; self.fired = false; }
+        if self.most > 3 { self.tap = None; self.tap_rejected = true; }
+        if gap && self.active.is_none() { self.start = None; self.fired = false; self.tap = None; self.tap_rejected = true; }
         if down.len() > 4 { self.start = None; self.fired = true; return None; }
+        if down.len() == 3 && !self.fired && !self.tap_rejected {
+            match &self.tap {
+                None => self.tap = Some((now, down.clone())),
+                Some((_, initial)) if initial.iter().zip(&down).any(|(a, b)| a.id != b.id || (a.x - b.x).hypot(a.y - b.y) > 0.035) => {
+                    self.tap = None;
+                    self.tap_rejected = true;
+                }
+                _ => {}
+            }
+        }
         let ids: Vec<_> = down.iter().map(|c| c.id).collect();
         let x = down.iter().map(|c| c.x).sum::<f32>() / down.len() as f32;
         let y = down.iter().map(|c| c.y).sum::<f32>() / down.len() as f32;
@@ -246,7 +277,14 @@ impl Reader {
                 GetWindowThreadProcessId(GetForegroundWindow(), &mut foreground);
                 let forward = forward_raw(gesture, &mut device.ignore_gesture, CONTROLLER_ACTIVE.load(Relaxed), foreground == std::process::id());
                 if matches!(gesture, Gesture::Swipe(_)) && forward { RAW_ACTIVE.store(true, Relaxed); }
-                if forward { (self.post)(gesture); }
+                if forward {
+                    if gesture == Gesture::ThreeFingerTap {
+                        crate::touchpad_controller::middle_button(true);
+                        crate::touchpad_controller::middle_button(false);
+                    } else {
+                        (self.post)(gesture);
+                    }
+                }
                 if gesture == Gesture::Lift { RAW_ACTIVE.store(false, Relaxed); }
             }
             if RAW_ACTIVE.load(Relaxed) && device.recognizer.active.is_some() && !device.ignore_gesture {
@@ -329,6 +367,49 @@ mod tests {
         assert_eq!(r.frame(&contacts(2, 0.28, 0.4), now + Duration::from_millis(140)), Some(Gesture::Lift));
         assert_eq!(r.frame(&[], now + Duration::from_millis(160)), None);
     }
+    #[test]
+    fn short_three_finger_tap_fires_once_after_lifting() {
+        let now = Instant::now();
+        let mut r = Recognizer::default();
+        assert_eq!(r.frame(&contacts(3, 0.4, 0.4), now), None);
+        assert_eq!(r.frame(&contacts(3, 0.405, 0.4), now + Duration::from_millis(70)), None);
+        assert_eq!(r.frame(&contacts(2, 0.405, 0.4), now + Duration::from_millis(110)), Some(Gesture::ThreeFingerTap));
+        assert_eq!(r.frame(&[], now + Duration::from_millis(130)), None);
+    }
+
+    #[test]
+    fn long_moving_and_four_finger_contacts_are_not_taps() {
+        let now = Instant::now();
+        let mut long = Recognizer::default();
+        long.frame(&contacts(3, 0.4, 0.4), now);
+        assert_eq!(long.frame(&[], now + Duration::from_millis(350)), None);
+        let mut moving = Recognizer::default();
+        moving.frame(&contacts(3, 0.4, 0.4), now);
+        moving.frame(&contacts(3, 0.445, 0.4), now + Duration::from_millis(80));
+        assert_eq!(moving.frame(&[], now + Duration::from_millis(120)), None);
+        let mut moving_on_lift = Recognizer::default();
+        moving_on_lift.frame(&contacts(3, 0.4, 0.4), now);
+        assert_eq!(moving_on_lift.frame(&contacts(2, 0.5, 0.4), now + Duration::from_millis(90)), None);
+        let mut rejoin = Recognizer::default();
+        rejoin.frame(&contacts(3, 0.4, 0.4), now);
+        rejoin.frame(&contacts(2, 0.5, 0.4), now + Duration::from_millis(90));
+        rejoin.frame(&contacts(3, 0.5, 0.4), now + Duration::from_millis(120));
+        assert_ne!(rejoin.frame(&[], now + Duration::from_millis(150)), Some(Gesture::ThreeFingerTap));
+        let mut four = Recognizer::default();
+        four.frame(&contacts(3, 0.4, 0.4), now);
+        four.frame(&contacts(4, 0.4, 0.4), now + Duration::from_millis(20));
+        four.frame(&contacts(3, 0.4, 0.4), now + Duration::from_millis(50));
+        assert_eq!(four.frame(&[], now + Duration::from_millis(100)), None);
+    }
+
+    #[test]
+    fn foreground_controller_and_raw_tap_do_not_both_fire() {
+        let mut ignore = false;
+        assert!(!forward_raw(Gesture::ThreeFingerTap, &mut ignore, true, true));
+        assert!(forward_raw(Gesture::ThreeFingerTap, &mut ignore, true, false));
+        assert!(forward_raw(Gesture::ThreeFingerTap, &mut ignore, false, true));
+    }
+
     #[test]
     fn a_fourth_finger_can_join_without_triggering_a_three_finger_swipe() {
         let now = Instant::now();

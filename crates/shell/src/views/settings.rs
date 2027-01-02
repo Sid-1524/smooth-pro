@@ -496,7 +496,7 @@ fn rows(l: &mut List, p: Page) {
                 l.pick("Four fingers up", "", picks!(cfg.general.four_finger_up, general.four_finger_up; "Desktops" => SwipeVertical::Overview, "Windows" => SwipeVertical::Windows, "Show desktop" => SwipeVertical::ShowDesktop, "Nothing" => SwipeVertical::Nothing));
                 l.pick("Four fingers down", "", picks!(cfg.general.four_finger_down, general.four_finger_down; "Desktops" => SwipeVertical::Overview, "Windows" => SwipeVertical::Windows, "Show desktop" => SwipeVertical::ShowDesktop, "Nothing" => SwipeVertical::Nothing));
             }
-            l.button("Three-finger tap", "Choose Middle mouse button under Three-finger gestures", tr("Open touchpad settings"), Act::Url("ms-settings:devices-touchpad".into()));
+            l.button("Three-finger tap", "Middle mouse button while Smooth touchpad gestures are enabled", tr("Open touchpad settings"), Act::Url("ms-settings:devices-touchpad".into()));
             l.toggle("Alt+Space", tr("Quick search in the middle of the screen, in any program"), cfg.general.find_key, |c| c.general.find_key ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(

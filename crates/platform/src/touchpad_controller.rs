@@ -49,7 +49,7 @@ fn along(dir: Direction, x: f32, y: f32) -> f32 {
     match dir { Direction::Left => -x, Direction::Right => x, Direction::Up => -y, Direction::Down => y }
 }
 
-fn middle_button(down: bool) {
+pub(crate) fn middle_button(down: bool) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let flags = if down { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_MIDDLEUP };
     let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } } };

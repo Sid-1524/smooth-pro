@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recognize three-finger taps as middle-clicks over other apps in standalone shell mode.
+
 - Select a window by dragging over its Alt+Tab thumbnail, and activate it only when Alt is released.
 
 - Prevent re-entrant Windows preview callbacks from crashing the file manager during clipboard operations.
