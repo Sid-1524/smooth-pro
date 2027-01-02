@@ -6,7 +6,7 @@ Smooth Meridian is a Windows 11 desktop shell that combines the Smooth bar and p
 
 ## Get started
 
-Download `smooth-desktop.exe` from the [latest release of this fork](https://github.com/Sid-1524/smooth-pro/releases/latest). On Windows 11, run it to start Smooth, or use PowerShell:
+Download `smooth-desktop.exe` from the [latest release of this fork](https://github.com/Sid-1524/smooth-meridian/releases/latest). On Windows 11, run it to start Smooth, or use PowerShell:
 
 ```powershell
 .\smooth-desktop.exe --try      # Try Smooth beside the Windows taskbar
@@ -65,7 +65,7 @@ Useful shortcuts, when enabled in Smooth settings, include **Win+E** for files, 
 Install [Rust](https://rustup.rs) and the Visual Studio C++ build tools, then run:
 
 ```powershell
-git clone https://github.com/Sid-1524/smooth-pro.git
+git clone https://github.com/Sid-1524/smooth-meridian.git
 cd smooth-pro
 cargo test --locked -p smooth-core -p smooth-motion -p smooth-shapes -p winrust-common
 cargo build --release --locked -p smooth-shell

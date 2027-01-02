@@ -1,5 +1,10 @@
 # Changes
 
+## 1.3.0
+
+- Restore automatic updates after the repository was renamed to Smooth Meridian.
+- Keep Start and all apps available in the expanded apps pill, with scrolling when needed.
+
 ## 1.2.1
 
 - Keep Start and all apps available in the expanded apps pill when the bar overflows.

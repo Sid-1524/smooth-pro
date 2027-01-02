@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "Sid-1524/smooth-pro";
+pub const REPO: &str = "Sid-1524/smooth-meridian";
 /// The file of a release that is the program.
 const FILE: &str = "smooth-desktop.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -88,7 +88,7 @@ mod tests {
             "tag_name": "v1.3.0", "draft": false, "prerelease": false,
             "assets": [{
                 "name": "smooth-desktop.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "browser_download_url": "https://github.com/Sid-1524/smooth-pro/releases/download/v1.3.0/smooth-desktop.exe",
+                "browser_download_url": "https://github.com/Sid-1524/smooth-meridian/releases/download/v1.3.0/smooth-desktop.exe",
             }],
         });
         change(&mut v);
@@ -120,8 +120,9 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Sid-1524/smooth-pro-x/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Sid-1524/smooth-pro/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Sid-1524/smooth-meridian-x/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/Sid-1524/smooth-meridian/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/Sid-1524/smooth-pro/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
