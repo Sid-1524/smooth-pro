@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Select a window by dragging over its Alt+Tab thumbnail, and activate it only when Alt is released.
+
 - Prevent re-entrant Windows preview callbacks from crashing the file manager during clipboard operations.
 
 - Keep the desktop visible behind a window when hovering over its taskbar preview.

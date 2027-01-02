@@ -2003,6 +2003,11 @@ impl App {
 
     // Dragging from other programs.
 
+    /// While Alt+Tab is open, dragging over a thumbnail only changes the selection.
+    pub(crate) fn drag_selecting_switcher(&self) -> bool {
+        self.panel() == Some(&What::Switcher) && self.st.desktop_overview.is_none()
+    }
+
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
         let Some(n) = self.index(h) else { return };
         match at {
@@ -2011,6 +2016,28 @@ impl App {
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
                 let hit = self.screens[n].hit(&self.st, x, y);
+                if self.drag_selecting_switcher() {
+                    // Do not let the ordinary taskbar hover timers activate windows or the
+                    // desktop underneath the switcher. Alt release commits this selection.
+                    self.hold(None);
+                    self.cancel(Tick::Bring);
+                    self.drag_target = None;
+                    self.cancel(Tick::DragActivate);
+                    let act = hit.and_then(|(slot, place)| {
+                        (slot == Slot::Sheet).then_some(())?;
+                        Some(&self.screens[n].spot(slot, place?)?.0.act)
+                    });
+                    if let Some(selected) = switch_drag_index(&self.st.switch, act) {
+                        if self.st.selected != selected {
+                            self.st.selected = selected;
+                            self.dirty |= topic::VIEW;
+                        }
+                    }
+                    self.point(n, hit.filter(|(slot, _)| *slot == Slot::Sheet).map(|_| (x, y)));
+                    self.cancel(Tick::Tip);
+                    self.cancel(Tick::Unhover);
+                    return;
+                }
                 let on_bin = matches!(
                     hit.and_then(|(s, p)| self.screens[n].spot(s, p?)),
                     Some((spot, _)) if matches!(&spot.act, Act::Url(u) if u == "shell:RecycleBinFolder")
@@ -2085,6 +2112,7 @@ impl App {
     }
     /// Held long enough: the window comes, so that things can be dropped into it. With several there is a choice.
     pub fn bring(&mut self) {
+        if self.drag_selecting_switcher() { return; }
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
         let (mon, from) = (self.screens[n].m.id, self.screens[n].spot(slot, place).map(|s| s.1).unwrap_or_default());
@@ -2195,6 +2223,12 @@ fn window_target(act: &Act) -> Option<isize> {
     }
 }
 
+/// A drag over either a thumbnail or its close button selects the window; it never closes it.
+fn switch_drag_index(windows: &[isize], act: Option<&Act>) -> Option<usize> {
+    let target = window_target(act?)?;
+    windows.iter().position(|&w| w == target)
+}
+
 fn switch_step(selected: usize, count: usize, by: isize) -> Option<usize> {
     (count > 0).then(|| (selected as isize + by).rem_euclid(count as isize) as usize)
 }
@@ -2225,6 +2259,16 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_over_switcher_selects_the_window_and_ignores_other_controls() {
+        let windows = [11, 22, 33];
+        assert_eq!(switch_drag_index(&windows, Some(&Act::Window(22))), Some(1));
+        assert_eq!(switch_drag_index(&windows, Some(&Act::CloseWindow(33))), Some(2));
+        assert_eq!(switch_drag_index(&windows, Some(&Act::Window(44))), None);
+        assert_eq!(switch_drag_index(&windows, Some(&Act::Close)), None);
+        assert_eq!(switch_drag_index(&windows, None), None);
+    }
 
     #[test]
     fn switcher_tab_steps_forward_and_back_and_wraps() {

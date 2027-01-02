@@ -757,14 +757,19 @@ impl App {
             Tick::DragStrip => {
                 let held = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) < 0 };
                 let pt = if held { self.pointer() } else { (0,0) };
+                let selecting = self.drag_selecting_switcher();
                 for screen in &mut self.screens {
                     let (l,t,r,b) = screen.area(&self.st);
-                    screen.drag_strip(&self.st, held && !self.game && (l..r).contains(&pt.0) && (t..b).contains(&pt.1));
+                    screen.drag_strip(&self.st, held && !self.game && !selecting && (l..r).contains(&pt.0) && (t..b).contains(&pt.1));
                 }
                 let idle = !self.visible || self.game || util::idle_seconds() > 15;
                 self.after(Tick::DragStrip, if held { 75 } else if idle { 480 } else { 230 });
             }
             Tick::DragActivate => {
+                if self.drag_selecting_switcher() {
+                    self.drag_target = None;
+                    return;
+                }
                 match self.drag_target {
                     Some(DragTarget::Window(window)) => wins::activate(window),
                     Some(DragTarget::Desktop(monitor)) => {
