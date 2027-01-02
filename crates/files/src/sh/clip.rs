@@ -347,6 +347,18 @@ mod tests {
     }
 
     #[test]
+    fn file_copy_and_cut_payloads_keep_their_paths_and_effects() {
+        super::super::init();
+        let path = std::env::current_exe().unwrap();
+        for effect in [DROPEFFECT_COPY.0, DROPEFFECT_MOVE.0] {
+            let data: IDataObject = selection_ui(HWND::default(), std::slice::from_ref(&path), false).unwrap();
+            set_preference(&data, effect).unwrap();
+            assert_eq!(canonical_sorted(&hdrop_paths(&data).unwrap()), canonical_sorted(std::slice::from_ref(&path)));
+            assert_eq!(preferred_drop_effect(&data), Some(effect));
+        }
+    }
+
+    #[test]
     fn a_busy_clipboard_is_tried_again_and_other_errors_are_not() {
         let run = |busy: u32, last: Result<()>| {
             let mut calls = 0;

@@ -199,7 +199,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         WM_COPY => { copy_selection(h); 0 }
         WM_DESTROY => {
             KillTimer(h, TIMER_DOCUMENT);
-            DOCUMENT.with_borrow_mut(|d| { d.take(); });
+            clear_document();
             if DRAG.take().is_some() {
                 KillTimer(h, TIMER_DRAG);
                 ui::timer_precise(false);

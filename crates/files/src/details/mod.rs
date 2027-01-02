@@ -84,7 +84,10 @@ thread_local! {
     static SCROLL: Cell<i32> = const { Cell::new(0) }; // pixels the text area is scrolled down (when the name / fields overflow)
     static MAX_SCROLL: Cell<i32> = const { Cell::new(0) }; // largest useful SCROLL of the current layout
     static CONTENT_KEY: RefCell<Option<String>> = const { RefCell::new(None) }; // the item the pane shows, to reset SCROLL on change
-    static DOCUMENT: RefCell<Option<(PathBuf, Document)>> = const { RefCell::new(None) };
+    static DOCUMENT: RefCell<Option<(PathBuf, std::rc::Rc<Document>)>> = const { RefCell::new(None) };
+    // COM preview handlers can pump messages, including another selection change.
+    static DOCUMENT_GENERATION: Cell<u64> = const { Cell::new(0) };
+    static DOCUMENT_RESIZING: Cell<bool> = const { Cell::new(false) };
 }
 
 fn document_rect(h: HWND) -> smooth_shapes::geom::Rect {
@@ -96,16 +99,35 @@ fn document_rect(h: HWND) -> smooth_shapes::geom::Rect {
 }
 
 fn document_is_visible() -> bool {
-    DOCUMENT.with_borrow(|d| d.as_ref().is_some_and(|(_, doc)| !matches!(doc, Document::Unavailable)))
+    DOCUMENT.with_borrow(|d| d.as_ref().is_some_and(|(_, doc)| !matches!(doc.as_ref(), Document::Unavailable)))
 }
 
 fn resize_document(h: HWND) {
+    if DOCUMENT_RESIZING.replace(true) { return; }
+    struct ResizeGuard;
+    impl Drop for ResizeGuard { fn drop(&mut self) { DOCUMENT_RESIZING.set(false); } }
+    let _guard = ResizeGuard;
     let r = document_rect(h);
-    DOCUMENT.with_borrow(|d| if let Some((_, viewer)) = d { viewer.resize(r); });
+    let viewer = DOCUMENT.with_borrow(|d| d.as_ref().map(|(_, viewer)| viewer.clone()));
+    // SetRect / SetBounds can dispatch window messages. No RefCell borrow may cross COM.
+    if let Some(viewer) = viewer { viewer.resize(r); }
+}
+
+/// Replace a preview without holding its state borrow while its destructor calls COM.
+fn replace_slot<T>(slot: &RefCell<Option<T>>, value: Option<T>) {
+    let old = slot.replace(value);
+    drop(old);
+}
+
+fn clear_document() {
+    DOCUMENT_GENERATION.set(DOCUMENT_GENERATION.get().wrapping_add(1));
+    DOCUMENT.with(|d| replace_slot(d, None));
 }
 
 /// Selection is queried on the UI thread after notifications finish; never hydrate phone/cloud files for a preview.
 fn sync_document(h: HWND) {
+    let generation = DOCUMENT_GENERATION.get().wrapping_add(1);
+    DOCUMENT_GENERATION.set(generation);
     let path = if enabled() && !in_zip() {
         let (_, dir, paths) = selected();
         if sh::is_portable(&dir) { None } else {
@@ -118,7 +140,8 @@ fn sync_document(h: HWND) {
     if DOCUMENT.with_borrow(|d| d.as_ref().is_some_and(|(old, _)| Some(old) == path.as_ref())) {
         return resize_document(h);
     }
-    DOCUMENT.with_borrow_mut(|d| { d.take(); });
+    DOCUMENT.with(|d| replace_slot(d, None));
+    if DOCUMENT_GENERATION.get() != generation { return; }
     if let Some(path) = path {
         let r = document_rect(h);
         let doc = if crate::look::document::supported_pane(&path) {
@@ -126,7 +149,9 @@ fn sync_document(h: HWND) {
         } else {
             native_preview::Preview::start(h, &path, r).map(Document::Native)
         }.unwrap_or(Document::Unavailable);
-        DOCUMENT.with_borrow_mut(|d| *d = Some((path, doc)));
+        // Another selection or destruction can run while a handler starts.
+        if DOCUMENT_GENERATION.get() != generation { return; }
+        DOCUMENT.with(|d| replace_slot(d, Some((path, std::rc::Rc::new(doc)))));
     }
     unsafe { InvalidateRect(h, ptr::null(), 0); }
 }
@@ -345,5 +370,28 @@ fn document_preview_fills_pane_without_leaving_an_icon_strip() {
         assert_eq!(r.bottom(), (client.bottom - sc(8)) as f32);
         assert_eq!(r.right(), (client.right - sc(8)) as f32);
         DestroyWindow(h);
+    }
+}
+
+#[cfg(test)]
+mod reentrant_document_tests {
+    use super::*;
+    use std::rc::{Rc, Weak};
+
+    struct ReentrantDrop(Weak<RefCell<Option<ReentrantDrop>>>);
+    impl Drop for ReentrantDrop {
+        fn drop(&mut self) {
+            if let Some(slot) = self.0.upgrade() {
+                assert!(slot.try_borrow().is_ok(), "preview must be released before its handler is unloaded");
+            }
+        }
+    }
+
+    #[test]
+    fn closing_a_preview_allows_a_reentrant_callback_to_read_its_slot() {
+        let slot = Rc::new(RefCell::new(None));
+        *slot.borrow_mut() = Some(ReentrantDrop(Rc::downgrade(&slot)));
+        replace_slot(&slot, None);
+        assert!(slot.borrow().is_none());
     }
 }

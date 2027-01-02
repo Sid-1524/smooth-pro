@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prevent re-entrant Windows preview callbacks from crashing the file manager during clipboard operations.
+
 - Keep the desktop visible behind a window when hovering over its taskbar preview.
 
 ## 1.4.0

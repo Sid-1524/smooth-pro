@@ -194,7 +194,8 @@ impl Viewer {
     pub(crate) fn resize(&self, r: super::Rect) {
         let bounds = RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 };
         self.1.set(bounds);
-        if let Some(controller) = self.0.borrow().as_ref() { unsafe { let _ = controller.SetBounds(bounds); } }
+        let controller = self.0.borrow().clone();
+        if let Some(controller) = controller { unsafe { let _ = controller.SetBounds(bounds); } }
     }
 }
 
