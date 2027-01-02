@@ -1774,18 +1774,7 @@ impl App {
             Key::DeskDismiss => crate::parts::on_desktop(6, 0, 0),
             Key::DeskLook(close) => crate::parts::on_desktop(if close { 5 } else { 4 }, 0, 0),
             Key::DeskPaste => crate::parts::on_desktop(3, 0, 0),
-            Key::Notifications => {
-                if self.st.cfg.bar.order.contains(&Island::Notifications) {
-                    toggle(self, What::Widget(Island::Notifications), false);
-                } else if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
-                    self.set_field(None);
-                    self.st.tab = Tab::Notes;
-                    self.open(What::Home, Some(self.here()), None);
-                } else {
-                    self.st.tab = Tab::Notes;
-                    toggle(self, What::Home, false);
-                }
-            }
+            Key::Notifications => toggle(self, What::Widget(Island::Notifications), false),
             // Windows changes it a moment after the keys.
             Key::Released => self.later(Tick::Keyboard, 120),
             Key::Layout(back) => self.next_layout(back),

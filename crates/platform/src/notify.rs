@@ -167,7 +167,15 @@ fn updated_notifications(before: &[Note], now: &[Note]) -> Vec<u32> {
 pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
-        let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
+        // The Windows notification service can be temporarily unavailable during sign-in.
+        let l = loop {
+            if let Ok(listener) = UserNotificationListener::Current() { break listener; }
+            post(Event::Denied);
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                _ => continue,
+            }
+        };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
         if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
             post(Event::Denied);
@@ -223,7 +231,7 @@ pub fn start(post: Post<Event>, dismissed: PathBuf) -> Sender<Cmd> {
             gone.sift(&mut now, crate::util::now());
             if late != 0 { looks.again(); }
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty() || n.progress.is_some());
-            now.sort_by_key(|n| std::cmp::Reverse(n.at));
+            now.sort_by_key(|n| (std::cmp::Reverse(n.at), std::cmp::Reverse(n.id)));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
             let mut new: Vec<u32> = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());

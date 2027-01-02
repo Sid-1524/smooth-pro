@@ -313,6 +313,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.read_notes = store::load::<Vec<(u32, i64)>>(&file("read-notifications.json")).into_iter().collect();
         st.user = util::user_name();
         st.downloads_dir = util::downloads_dir();
         st.todos = store::load(&file("todos.json"));
@@ -1704,6 +1705,7 @@ impl App {
         let win_only = !self.run.trial && self.game && win;
         let snip = on && g.smooth_snip.unwrap_or(self.st.permanent.active);
         keys::SETTINGS_KEY.store(if on { g.settings_key as u32 } else { 0 }, Relaxed);
+        keys::NOTIFICATIONS_KEY.store(if on { g.notifications_key as u32 } else { 0 }, Relaxed);
         keys::SMOOTH_SNIP.store(snip, Relaxed);
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && win, Relaxed);
@@ -1728,7 +1730,7 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || win_only || alt_tab || keys::VOLUME.load(Relaxed) || on && (self.st.permanent.active || win || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
+        if snip || win_only || alt_tab || keys::VOLUME.load(Relaxed) || on && (self.st.permanent.active || win || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0 || g.notifications_key != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2374,6 +2376,12 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                // Updated messages should become unread even when Windows reuses an ID.
+                if !new.is_empty() {
+                    self.st.read_notes.retain(|(id, _)| !new.contains(id));
+                    let saved: Vec<_> = self.st.read_notes.iter().copied().collect();
+                    let _ = store::save(&file("read-notifications.json"), &saved);
+                }
                 // A removed in-progress toast must not keep showing a stale transfer.
                 if self.st.toast.as_ref().is_some_and(|t| t.note.id != 0 && t.note.progress.is_some() && !self.st.notes.iter().any(|n| n.id == t.note.id)) {
                     self.st.toast = None;
@@ -2818,7 +2826,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key, g.notifications_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

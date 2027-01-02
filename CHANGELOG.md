@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Group notifications into compact expandable app stacks, add read tracking and a choice of notification shortcuts.
+
 - Recognize three-finger taps as middle-clicks over other apps in standalone shell mode.
 
 - Select a window by dragging over its Alt+Tab thumbnail, and activate it only when Alt is released.

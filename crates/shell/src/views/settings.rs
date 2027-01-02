@@ -483,6 +483,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.pick(tr("Settings"), "", picks!(cfg.general.settings_key, general.settings_key; tr("Off") => 0, "Win+I" => 1, "Win+Shift+I" => 2));
+            l.pick(tr("Notifications"), "", picks!(cfg.general.notifications_key, general.notifications_key; tr("Off") => 0, "Win+N" => 1, "Win+Shift+N" => 2));
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);

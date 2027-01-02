@@ -458,7 +458,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
             });
             f.gap(8.0);
-            f.text(&st.notes.len().to_string(), 13.0, 700, c.text);
+            f.text(&st.unread().to_string(), 13.0, 700, c.text);
         }
         Island::Memory => {
             let s = &st.stats;

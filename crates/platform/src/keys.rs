@@ -73,6 +73,7 @@ pub enum Key {
 pub static SMOOTH_SNIP: AtomicBool = AtomicBool::new(false);
 pub fn mark_snip() { SNIP.store(unsafe { GetTickCount64() }, Relaxed); }
 pub static SETTINGS_KEY: AtomicU32 = AtomicU32::new(0);
+pub static NOTIFICATIONS_KEY: AtomicU32 = AtomicU32::new(1);
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static WORKSPACE_KEYS: AtomicBool = AtomicBool::new(false);
@@ -410,6 +411,7 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x49 if SETTINGS_KEY.load(Relaxed) == 1 + self.shift as u32 => Some(Key::Settings),
+                    0x4E if on.notes && NOTIFICATIONS_KEY.load(Relaxed) == 1 + self.shift as u32 => Some(Key::Notifications),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x20 if on.layout => Some(Key::Layout(self.shift)),
                     0x45 if on.files && !self.shift => Some(Key::Files),
@@ -418,7 +420,6 @@ impl Machine {
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
                     0x42 if !self.shift => Some(Key::Tray),
-                    0x4E if on.notes && !self.shift => Some(Key::Notifications),
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
                     _ => None,
                 };
@@ -565,7 +566,7 @@ fn window(h: isize) -> HWND {
 fn share(on: bool) {
     let h = HOST.load(Relaxed);
     if h != 0 {
-        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | ((WORKSPACE_KEYS.load(Relaxed) as usize) << 12) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
+        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | ((WORKSPACE_KEYS.load(Relaxed) as usize) << 12) | ((NOTIFICATIONS_KEY.load(Relaxed) as usize & 3) << 13) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
         }
@@ -594,6 +595,7 @@ fn ours_to_answer() -> bool {
             let bits = GetPropW(window(host), NOTE).0 as usize;
             SETTINGS_KEY.store(((bits >> 10) & 3) as u32, Relaxed);
             WORKSPACE_KEYS.store(bits >> 12 & 1 != 0, Relaxed);
+            NOTIFICATIONS_KEY.store(((bits >> 13) & 3) as u32, Relaxed);
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
             }

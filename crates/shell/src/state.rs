@@ -266,6 +266,8 @@ pub enum Act {
     NoteOpen(u32),
     ToastNotifications,
     NoteSelect(Option<u32>),
+    NoteGroup(String),
+    NoteRead(u32),
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -522,6 +524,8 @@ pub struct State {
     pub notes_denied: bool,
     /// Currently expanded notification id in the Notifications panel.
     pub selected_note: Option<u32>,
+    pub expanded_note_groups: HashSet<String>,
+    pub read_notes: HashSet<(u32, i64)>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -758,6 +762,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             selected_note: None,
+            expanded_note_groups: HashSet::new(),
+            read_notes: HashSet::new(),
             toast: None,
             code: None,
             shot: None,
@@ -1018,7 +1024,7 @@ impl State {
         v
     }
     pub fn unread(&self) -> usize {
-        self.notes.len()
+        self.notes.iter().filter(|n| !self.read_notes.contains(&(n.id, n.at))).count()
     }
 }
 

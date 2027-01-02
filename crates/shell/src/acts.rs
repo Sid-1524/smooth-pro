@@ -464,6 +464,20 @@ impl App {
                 }
                 self.dirty |= topic::NOTES | topic::VIEW;
             }
+            Act::NoteGroup(key) => {
+                if !self.st.expanded_note_groups.remove(&key) { self.st.expanded_note_groups.insert(key); }
+                self.dirty |= topic::NOTES | topic::VIEW;
+            }
+            Act::NoteRead(id) => {
+                if let Some(n) = self.st.notes.iter().find(|n| n.id == id) {
+                    self.st.read_notes.insert((n.id, n.at));
+                    let oldest = smooth_platform::util::now() - 30 * 86_400;
+                    self.st.read_notes.retain(|(_, at)| *at >= oldest);
+                    let saved: Vec<_> = self.st.read_notes.iter().copied().collect();
+                    let _ = smooth_core::store::save(&crate::app::file("read-notifications.json"), &saved);
+                    self.dirty |= topic::NOTES | topic::PILL;
+                }
+            }
             Act::NoteDismiss(id) => {
                 if self.st.selected_note == Some(id) {
                     self.st.selected_note = None;

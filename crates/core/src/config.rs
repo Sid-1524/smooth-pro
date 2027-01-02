@@ -210,6 +210,8 @@ pub struct General {
     /// Alt+Space opens the quick search.
     pub find_key: bool,
     pub settings_key: u8,
+    /// 0: off, 1: Win+N, 2: Win+Shift+N.
+    pub notifications_key: u8,
     pub clock: Clock,
     pub calendar: Calendar,
     pub week_starts_monday: bool,
@@ -442,6 +444,7 @@ impl Default for General {
             own_desktop: true,
             find_key: true,
             settings_key: 0,
+            notifications_key: 1,
             clock: Clock::Auto,
             calendar: Calendar::Jalali,
             week_starts_monday: true,

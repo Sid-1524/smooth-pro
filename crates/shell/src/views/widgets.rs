@@ -17,6 +17,24 @@ const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
+// Group by sender while retaining the listener's most-recent-first order.
+fn note_groups(st: &State) -> Vec<(String, Vec<&smooth_platform::notify::Note>)> {
+    let mut groups: Vec<(String, Vec<&smooth_platform::notify::Note>)> = Vec::new();
+    for n in &st.notes {
+        let key = format!("{}\u{1f}{}", n.aumid.to_lowercase(), n.app.to_lowercase());
+        if let Some((_, notes)) = groups.iter_mut().find(|(k, _)| *k == key) { notes.push(n); }
+        else { groups.push((key, vec![n])); }
+    }
+    groups
+}
+
+fn notes_height(st: &State, sh: &Shared, w: f32) -> f32 {
+    note_groups(st).iter().map(|(key, notes)| {
+        let count = if st.expanded_note_groups.contains(key) { notes.len() } else { 1 };
+        38.0 + notes.iter().take(count).map(|n| note_card_height(sh, n, st.selected_note == Some(n.id), w)).sum::<f32>() + 6.0
+    }).sum()
+}
+
 fn note_has_sub_title(n: &smooth_platform::notify::Note) -> bool {
     !n.app.is_empty() && !n.title.is_empty() && !n.app.eq_ignore_ascii_case(&n.title)
 }
@@ -39,11 +57,10 @@ fn note_card_height(sh: &Shared, n: &smooth_platform::notify::Note, expanded: bo
     let inner_w = (w - 24.0).max(160.0);
     let has_title = note_has_sub_title(n);
     if !expanded {
-        // Top meta row (24) + gap (5) + optional bold title (20) + body (32 if present else 0) + optional inline pic (128) + padding (20) + card gap (6).
+        // A single-line preview; large images only appear when expanded.
         let title_h = if has_title { 21.0 } else { 0.0 };
-        let body_h = if !n.body.is_empty() || !has_title { 32.0 } else { 0.0 };
-        let pic_h = if n.picture.is_some() { 128.0 } else { 0.0 };
-        return 24.0 + 5.0 + title_h + body_h + pic_h + 18.0 + 6.0;
+        let body_h = if !n.body.is_empty() || !has_title { 20.0 } else { 0.0 };
+        return 24.0 + 5.0 + title_h + body_h + 18.0 + 6.0;
     }
     let title_h = if has_title { sh.measure(&n.title, 13.5, 600, Some(inner_w)).1.clamp(20.0, 44.0) + 4.0 } else { 0.0 };
     let body = if n.body.is_empty() { n.app.as_str() } else { n.body.as_str() };
@@ -77,7 +94,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
                 let inner_w = 408.0 - PAD * 2.0;
                 let max_h = (ctx.h - 24.0).max(260.0);
                 let max_body = (max_h - PAD * 2.0 - 38.0).max(160.0);
-                let total: f32 = st.notes.iter().map(|n| note_card_height(sh, n, st.selected_note == Some(n.id), inner_w)).sum();
+                let total = notes_height(st, sh, inner_w);
                 let body_h = if st.notes.is_empty() { 148.0 } else { total.clamp(110.0, max_body) };
                 (408.0, (PAD * 2.0 + 38.0 + body_h).min(max_h))
             }
@@ -143,7 +160,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.text(title_str, head.cut_left(tw), 16.0, 600, c.text);
             if !st.notes.is_empty() {
                 head.cut_left(6.0);
-                let cnt = st.notes.len().to_string();
+                let cnt = st.unread().to_string();
                 let cw = (ui.p.measure(&cnt, 11.0, 600) + 14.0).max(24.0);
                 let cr = head.cut_left(cw).center(cw, 20.0);
                 ui.p.fill(cr, 10.0, c.accent.alpha(0.18));
@@ -156,7 +173,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             } else if st.notes.is_empty() {
                 ui.empty(a, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
             } else {
-                let total: f32 = st.notes.iter().map(|n| note_card_height(ui.p.shared(), n, st.selected_note == Some(n.id), a.w)).sum();
+                let total = notes_height(st, ui.p.shared(), a.w);
                 ui.out.body = Some((a, total));
             }
         }
@@ -666,7 +683,19 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
     if *w == What::Widget(Island::Notifications) {
         let sh = ui.p.shared();
-        for n in &st.notes {
+        for (key, notes) in note_groups(st) {
+            let open = st.expanded_note_groups.contains(&key);
+            let first = notes[0];
+            let mut header = a.cut_top(38.0).inset(4.0, 2.0);
+            ui.sender(first, header.cut_left(30.0).center(26.0, 26.0));
+            header.cut_left(8.0);
+            if notes.len() > 1 {
+                let toggle = header.cut_right(54.0);
+                ui.button(toggle, Some(if open { g::UP } else { g::DOWN }), &notes.len().to_string(), Kind::Quiet, Act::NoteGroup(key.clone()));
+            }
+            ui.text(&first.app, header, 13.0, 600, c.text);
+            let count = if open { notes.len() } else { 1 };
+            for n in notes.into_iter().take(count) {
             let expanded = st.selected_note == Some(n.id);
             let has_title = note_has_sub_title(n);
             let h = note_card_height(sh, n, expanded, a.w);
@@ -675,16 +704,21 @@ pub fn body(ui: &mut Ui, w: &What) {
 
             let mut inner = card.inset(12.0, 9.0);
             let mut meta = inner.cut_top(24.0);
-            let mark_r = meta.cut_right(26.0).center(24.0, 24.0);
+            let dismiss_r = meta.cut_right(24.0).center(22.0, 22.0);
+            let mark_r = meta.cut_right(24.0).center(22.0, 22.0);
+            let expand_r = meta.cut_right(24.0).center(22.0, 22.0);
             meta.cut_right(4.0);
             let stamp = note_stamp(st, n.at);
             let sw = (ui.p.measure(&stamp, 11.0, 400) + 6.0).min(132.0);
             let stamp_r = meta.cut_right(sw);
             meta.cut_right(6.0);
 
-            // Card click toggles expand/collapse; top-right ✓ button marks read / dismisses immediately.
-            ui.spot(card, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteSelect(if expanded { None } else { Some(n.id) }));
-            ui.icon_button(mark_r, g::CHECK, tr("Mark as read"), Act::NoteDismiss(n.id)).tip = Some(tr("Mark as read").into());
+            ui.spot(card, &format!("{}: {}. {}", n.app, n.title, n.body), 14.0, Act::NoteOpen(n.id));
+            ui.icon_button(dismiss_r, g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+            if !st.read_notes.contains(&(n.id, n.at)) {
+                ui.icon_button(mark_r, g::CHECK, tr("Mark as read"), Act::NoteRead(n.id)).tip = Some(tr("Mark as read").into());
+            }
+            ui.icon_button(expand_r, if expanded { g::UP } else { g::DOWN }, if expanded { tr("Collapse") } else { tr("Expand") }, Act::NoteSelect(if expanded { None } else { Some(n.id) }));
             ui.right(&stamp, stamp_r, 11.0, 400, c.faint);
 
             ui.sender(n, meta.cut_left(22.0).center(20.0, 20.0));
@@ -700,16 +734,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                 }
                 if !n.body.is_empty() || !has_title {
                     let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                    ui.p.text(&body, inner.cut_top(32.0), smooth_compose::TextStyle { size: 12.2, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
-                }
-                if let Some(pic) = &n.picture {
-                    inner.cut_top(8.0);
-                    let pr = inner.cut_top(120.0);
-                    let key = format!("{}{pic}", crate::icons::BIG);
-                    match st.icon(&key) {
-                        Some(b) => ui.p.image(&b, pr, 10.0, 1.0),
-                        None => ui.p.fill(pr, 10.0, c.track),
-                    }
+                    ui.p.text(&body, inner.cut_top(20.0), smooth_compose::TextStyle { size: 12.2, weight: 400, align: smooth_compose::Align::Left, color: c.dim, wrap: true });
                 }
                 continue;
             }
@@ -744,7 +769,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                     acts.cut_left(6.0);
                 }
             }
-            for a_btn in n.actions.iter().filter(|b| !b.dismiss).take(2) {
+            for a_btn in n.actions.iter().filter(|b| b.link.is_some()).take(2) {
                 let bw = (ui.p.measure(&a_btn.label, 12.5, 600) + 24.0).clamp(64.0, 140.0).min(acts.w);
                 if bw < 48.0 {
                     break;
@@ -759,6 +784,8 @@ pub fn body(ui: &mut Ui, w: &What) {
                 let full_text = if n.body.is_empty() { n.title.clone() } else { format!("{}\n{}", n.title, n.body) };
                 ui.button(acts.cut_left(cw), Some(g::COPY), copy_lbl, Kind::Normal, Act::Copy(full_text));
             }
+            }
+            a.cut_top(6.0);
         }
         return;
     }
@@ -798,6 +825,24 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn notifications_group_by_sender_in_recent_order() {
+        let mut st = example();
+        let note = |id, app: &str, aumid: &str| smooth_platform::notify::Note {
+            id, app: app.into(), aumid: aumid.into(), title: "Title".into(), body: "Message".into(),
+            progress: None, at: id as i64, face: None, link: None, picture: None, actions: vec![],
+        };
+        st.notes = vec![note(3, "Chat", "chat"), note(2, "Mail", "mail"), note(1, "CHAT", "CHAT")];
+        let groups = note_groups(&st);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].1.iter().map(|n| n.id).collect::<Vec<_>>(), [3, 1]);
+        assert_eq!(groups[1].1[0].id, 2);
+        assert_eq!(st.unread(), 3);
+        st.read_notes.insert((3, 3));
+        assert_eq!(st.unread(), 2);
+        assert_eq!(st.notes.len(), 3);
     }
 
     #[test]
