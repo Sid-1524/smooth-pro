@@ -89,8 +89,12 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     Pixels { w, h, bgra: out }
 }
 
+/// Set a picture for the desktop, including when Explorer's wallpaper COM server is absent.
 pub fn set(path: &str) -> bool {
-    unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
+    if !std::path::Path::new(path).is_file() || path.contains('\0') { return false; }
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE).is_ok() }
 }
 
 /// Where Windows keeps which picture it shows, on each screen.
@@ -179,6 +183,13 @@ pub fn choices(max: usize) -> Vec<String> {
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn missing_and_invalid_wallpaper_paths_are_rejected() {
+        assert!(!set(""));
+        assert!(!set("not-a-real-wallpaper-file.jpg"));
+        assert!(!set("invalid\0wallpaper.jpg"));
+    }
 
     #[test]
     fn another_picture_is_told_of_once_and_other_settings_are_not() {

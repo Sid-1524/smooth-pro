@@ -638,9 +638,22 @@ impl App {
                 self.later(Tick::Keyboard, 120);
             }
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                let link = self.link.clone();
+                util::thread("set wallpaper", move || {
+                    if !wallpaper::set(&p) {
+                        link.send(jobs::Msg::NotOpened(format!("{}: {p}", tr("Wallpaper"))));
+                        return;
+                    }
+                    // A single picture replaces Smooth's own per-screen and video selections.
+                    winrust_common::live_wallpaper::off();
+                    winrust_common::wallpaper::end_slideshow();
+                    if let Err(e) = winrust_common::wallpaper::clear_screens() {
+                        link.send(jobs::Msg::NotOpened(format!("{}: {e}", tr("Wallpaper"))));
+                    }
+                    link.send(jobs::Msg::OtherWallpaper);
+                });
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;

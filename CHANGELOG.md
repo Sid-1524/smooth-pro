@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix wallpaper selection in permanent shell mode and report failed selections.
+
 - Prevent unreadable clipboard blocks from crashing Smooth and triggering desktop recovery.
 
 - Group notifications into compact expandable app stacks, add read tracking and a choice of notification shortcuts.
